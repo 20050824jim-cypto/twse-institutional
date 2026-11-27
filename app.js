@@ -1,0 +1,278 @@
+(() => {
+  const DATA = window.TWSE_DATA;
+  const WHO = { fi: '外資', it: '投信', dl: '自營商', tot: '三大法人合計' };
+  const PERIOD = { day: '日', week: '週', month: '月' };
+  const $ = (s) => document.querySelector(s);
+
+  if (!DATA || !DATA.rows?.length) {
+    $('#chart').innerHTML = '<div class="empty">尚無資料，請先執行「更新資料.bat」(node fetch-data.mjs)</div>';
+    return;
+  }
+
+  // ---- 資料整理 (億元) ----
+  const days = DATA.rows.map((r) => ({
+    d: r.d,
+    fi: r.fi / 1e8,
+    it: r.it / 1e8,
+    dl: (r.ds + r.dh) / 1e8,
+    ds: r.ds / 1e8,
+    dh: r.dh / 1e8,
+    tot: r.tot / 1e8,
+    ix: r.ix,
+  }));
+
+  function weekKey(d) {
+    const dt = new Date(d + 'T00:00:00Z');
+    const wd = (dt.getUTCDay() + 6) % 7; // 週一 = 0
+    dt.setUTCDate(dt.getUTCDate() - wd);
+    return dt.toISOString().slice(0, 10);
+  }
+  function aggregate(period) {
+    if (period === 'day') return days.map((r) => ({ ...r, label: r.d, n: 1 }));
+    const map = new Map();
+    for (const r of days) {
+      const k = period === 'week' ? weekKey(r.d) : r.d.slice(0, 7);
+      if (!map.has(k)) map.set(k, { label: k, d: r.d, from: r.d, fi: 0, it: 0, dl: 0, ds: 0, dh: 0, tot: 0, ix: null, n: 0 });
+      const a = map.get(k);
+      a.fi += r.fi; a.it += r.it; a.dl += r.dl; a.ds += r.ds; a.dh += r.dh; a.tot += r.tot; a.n++;
+      a.d = r.d;
+      if (r.ix != null) a.ix = r.ix; // 期末收盤
+    }
+    return [...map.values()];
+  }
+
+  // ---- 狀態 ----
+  const state = Object.assign(
+    { who: 'fi', period: 'day', tPeriod: 'day', unit: 'yi', range: 6, index: true, cum: false, color: 'tw' },
+    JSON.parse(localStorage.getItem('twse-inst-state') || '{}')
+  );
+  const persist = () => localStorage.setItem('twse-inst-state', JSON.stringify(state));
+  const colors = () => (state.color === 'tw' ? { buy: '#f6465d', sell: '#0ecb81' } : { buy: '#0ecb81', sell: '#f6465d' });
+  const f2 = (v) => (v > 0 ? '+' : '') + v.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const colorOf = (v) => (v > 0 ? colors().buy : v < 0 ? colors().sell : '#9aa0ad');
+
+  $('#updated').textContent = `資料區間 ${days[0].d} ~ ${days.at(-1).d}（共 ${days.length} 個交易日）`;
+
+  // ---- 統計卡片 ----
+  function renderCards() {
+    const sum = (k, n) => days.slice(-n).reduce((s, r) => s + r[k], 0);
+    const ixCard = (() => {
+      const ixAt = (n) => days[Math.max(0, days.length - 1 - n)].ix;
+      const last = days.at(-1).ix;
+      if (last == null) return '';
+      const row = (t, n) => {
+        const base = ixAt(n);
+        const v = last - base, p = (v / base) * 100;
+        return `<div class="row"><span>${t}</span><span style="color:${colorOf(v)}">${v > 0 ? '+' : ''}${v.toFixed(2)} (${p > 0 ? '+' : ''}${p.toFixed(2)}%)</span></div>`;
+      };
+      const d1 = last - ixAt(1);
+      return `<div class="card ix"><div class="name"><span>加權指數・${days.at(-1).d}</span></div>
+        <div class="big" style="color:#f0b90b">${last.toLocaleString('zh-TW', { minimumFractionDigits: 2 })}</div>
+        ${row('較前日', 1)}${row('近 20 日', 20)}${row('近 60 日', 60)}</div>`;
+    })();
+    $('#cards').innerHTML = ixCard + Object.entries(WHO)
+      .map(([k, name]) => {
+        const last = days.at(-1)[k];
+        let streak = 0;
+        const sign = Math.sign(last);
+        for (let i = days.length - 1; i >= 0 && sign !== 0 && Math.sign(days[i][k]) === sign; i--) streak++;
+        const streakTxt = sign === 0 ? '—' : `連${sign > 0 ? '買' : '賣'} ${streak} 日`;
+        const row = (t, v) => `<div class="row"><span>${t}</span><span style="color:${colorOf(v)}">${f2(v)} 億</span></div>`;
+        return `<div class="card ${state.who === k ? 'active' : ''}" data-who="${k}">
+          <div class="name"><span>${name}・${days.at(-1).d}</span><span class="streak" style="color:${colorOf(sign)}">${streakTxt}</span></div>
+          <div class="big" style="color:${colorOf(last)}">${f2(last)} 億</div>
+          ${row('近 5 日', sum(k, 5))}${row('近 20 日', sum(k, 20))}${row('近 60 日', sum(k, 60))}
+        </div>`;
+      })
+      .join('');
+    document.querySelectorAll('.card[data-who]').forEach((c) => (c.onclick = () => setWho(c.dataset.who)));
+  }
+
+  // ---- 圖表 ----
+  const chart = echarts.init($('#chart'), null, { renderer: 'canvas' });
+  window.addEventListener('resize', () => chart.resize());
+  let series = [];
+
+  function labelFor(r) {
+    if (state.period === 'week') return r.label.slice(5).replace('-', '/') + ' 週';
+    return r.label;
+  }
+
+  function renderChart(keepZoom) {
+    series = aggregate(state.period);
+    const k = state.who;
+    const c = colors();
+    let acc = 0;
+    const cum = series.map((r) => +(acc += r[k]).toFixed(2));
+    const x = series.map(labelFor);
+
+    let zoom = {};
+    if (keepZoom) {
+      const dz = chart.getOption()?.dataZoom?.[0];
+      if (dz) zoom = { start: dz.start, end: dz.end };
+    } else zoom = rangeZoom();
+
+    chart.setOption(
+      {
+        backgroundColor: 'transparent',
+        animation: false,
+        legend: {
+          top: 0,
+          textStyle: { color: '#9aa0ad' },
+          data: ['買超', '賣超', ...(state.index ? ['加權指數'] : []), ...(state.cum ? ['累計買賣超'] : [])],
+        },
+        grid: { left: 70, right: 80, top: 40, bottom: 80 },
+        tooltip: {
+          trigger: 'axis',
+          axisPointer: { type: 'cross', crossStyle: { color: '#555' } },
+          backgroundColor: '#1c2030', borderColor: '#2a2f3b', textStyle: { color: '#d1d4dc' },
+          formatter: (ps) => {
+            const i = ps[0].dataIndex;
+            const r = series[i];
+            const title = state.period === 'day' ? r.d : `${r.from} ~ ${r.d}（${r.n} 日）`;
+            let h = `<b>${title}</b><br/>`;
+            for (const [kk, nm] of Object.entries(WHO)) {
+              const v = r[kk];
+              h += `<span style="display:inline-block;width:92px;${kk === k ? 'color:#fff;font-weight:700' : ''}">${nm}</span><span style="color:${colorOf(v)}">${f2(v)} 億</span><br/>`;
+            }
+            if (state.cum) h += `<span style="display:inline-block;width:92px">累計(${WHO[k]})</span><span style="color:${colorOf(cum[i])}">${f2(cum[i])} 億</span><br/>`;
+            if (r.ix != null) h += `<span style="display:inline-block;width:92px">加權指數</span><span style="color:#f0b90b">${r.ix.toLocaleString()}</span>`;
+            return h;
+          },
+        },
+        xAxis: {
+          type: 'category', data: x,
+          axisLine: { lineStyle: { color: '#2a2f3b' } }, axisLabel: { color: '#7d8394' },
+        },
+        yAxis: [
+          {
+            type: 'value', name: '億元', nameTextStyle: { color: '#7d8394' },
+            axisLabel: { color: '#7d8394' }, splitLine: { lineStyle: { color: '#1f2431' } },
+          },
+          {
+            type: 'value', scale: true, show: state.index, position: 'right',
+            axisLabel: { color: '#f0b90b' }, splitLine: { show: false },
+          },
+          { type: 'value', show: false, scale: false },
+        ],
+        dataZoom: [
+          { type: 'inside', ...zoom },
+          { type: 'slider', height: 24, bottom: 20, borderColor: '#2a2f3b', textStyle: { color: '#7d8394' },
+            fillerColor: 'rgba(240,185,11,0.12)', dataBackground: { lineStyle: { color: '#3a4152' }, areaStyle: { color: '#1f2431' } }, ...zoom },
+        ],
+        series: [
+          { name: '買超', type: 'bar', stack: 'v', large: true, barMaxWidth: 14, itemStyle: { color: c.buy },
+            data: series.map((r) => (r[k] > 0 ? +r[k].toFixed(2) : '-')) },
+          { name: '賣超', type: 'bar', stack: 'v', large: true, barMaxWidth: 14, itemStyle: { color: c.sell },
+            data: series.map((r) => (r[k] < 0 ? +r[k].toFixed(2) : '-')) },
+          ...(state.index ? [{ name: '加權指數', type: 'line', yAxisIndex: 1, showSymbol: false, smooth: false,
+            lineStyle: { color: '#f0b90b', width: 1.6 }, itemStyle: { color: '#f0b90b' }, connectNulls: true,
+            data: series.map((r) => r.ix) }] : []),
+          ...(state.cum ? [{ name: '累計買賣超', type: 'line', yAxisIndex: 2, showSymbol: false,
+            lineStyle: { color: '#5b9cff', width: 1.6, type: 'dashed' }, itemStyle: { color: '#5b9cff' },
+            data: cum }] : []),
+        ],
+      },
+      { notMerge: true }
+    );
+    renderTable();
+  }
+
+  function rangeZoom() {
+    if (!state.range || !series.length) return { start: 0, end: 100 };
+    const lastD = new Date(days.at(-1).d + 'T00:00:00Z');
+    lastD.setUTCMonth(lastD.getUTCMonth() - state.range);
+    const from = lastD.toISOString().slice(0, 10);
+    let idx = series.findIndex((r) => r.d >= from);
+    if (idx < 0) idx = 0;
+    return { startValue: idx, endValue: series.length - 1 };
+  }
+
+  // ---- 表格 (Coinglass 風格) ----
+  const TABLE_ROWS = 30;
+  function renderTable() {
+    const rows = aggregate(state.tPeriod);
+    const div = state.unit === 'bn' ? 10 : 1;
+    const suffix = state.unit === 'bn' ? '' : '';
+    $('#tableUpdated').textContent = `更新時間：${new Date(DATA.updated).toLocaleString('zh-TW', { hour12: false })}　單位：${state.unit === 'bn' ? '十億元' : '億元'}`;
+    const fmtV = (v) => {
+      v = v / div;
+      if (Math.abs(v) < 0.005) return '0';
+      return (v > 0 ? '+' : '') + v.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + suffix;
+    };
+    const cell = (v) => `<td style="color:${colorOf(v)}">${fmtV(v)}</td>`;
+    const keys = ['fi', 'it', 'ds', 'dh', 'dl', 'tot'];
+    const sumOf = (arr) => {
+      const s = Object.fromEntries(keys.map((k) => [k, 0]));
+      for (const r of arr) for (const k of keys) s[k] += r[k];
+      return s;
+    };
+    const label = (r) => (state.tPeriod === 'day' ? r.d : state.tPeriod === 'month' ? r.label : `${r.from}<br/>${r.d}`);
+
+    // 漲跌：與前一期收盤比較
+    const chg = rows.map((r, i) => (i > 0 && r.ix != null && rows[i - 1].ix != null ? r.ix - rows[i - 1].ix : null));
+    const recent = rows.slice(-TABLE_ROWS).reverse();
+    const recentChg = chg.slice(-TABLE_ROWS).reverse();
+    const older = rows.slice(0, Math.max(0, rows.length - TABLE_ROWS));
+
+    const tw = state.color === 'tw' ? ' tw' : '';
+    let html = recent
+      .map((r, i) => {
+        const c = recentChg[i];
+        const cls = i === 0 ? `latest${r.tot < 0 ? ' neg' : ''}${tw}` : '';
+        return `<tr class="${cls}"><td>${label(r)}</td>${keys.map((k) => cell(r[k])).join('')}
+          <td>${r.ix?.toLocaleString('zh-TW', { minimumFractionDigits: 2 }) ?? '-'}</td>
+          <td style="color:${colorOf(c ?? 0)}">${c == null ? '-' : (c > 0 ? '+' : '') + c.toFixed(2)}</td></tr>`;
+      })
+      .join('');
+    if (older.length) {
+      const s = sumOf(older);
+      html += `<tr class="sub"><td>${older.at(-1).d}<br/>${older[0].from || older[0].d}</td>${keys.map((k) => cell(s[k])).join('')}<td>-</td><td>-</td></tr>`;
+    }
+    const all = sumOf(rows);
+    const ixChg = days.at(-1).ix != null && days[0].ix != null ? days.at(-1).ix - days[0].ix : null;
+    html += `<tr class="sum"><td>總計</td>${keys.map((k) => cell(all[k])).join('')}<td>-</td>
+      <td style="color:${colorOf(ixChg ?? 0)}">${ixChg == null ? '-' : (ixChg > 0 ? '+' : '') + ixChg.toFixed(2)}</td></tr>`;
+    $('#tbody').innerHTML = html;
+  }
+
+  // ---- 控制項 ----
+  function activate(groupSel, attr, val) {
+    document.querySelectorAll(`${groupSel} button`).forEach((b) => b.classList.toggle('active', b.dataset[attr] == val));
+  }
+  function setWho(w) {
+    state.who = w; persist();
+    activate('#whoTabs', 'who', w);
+    renderCards(); renderChart(true);
+  }
+  document.querySelectorAll('#whoTabs button').forEach((b) => (b.onclick = () => setWho(b.dataset.who)));
+  document.querySelectorAll('#periodTabs button').forEach((b) => (b.onclick = () => {
+    state.period = b.dataset.p; persist(); activate('#periodTabs', 'p', state.period); renderChart(false);
+  }));
+  document.querySelectorAll('#rangeTabs button').forEach((b) => (b.onclick = () => {
+    state.range = +b.dataset.r; persist(); activate('#rangeTabs', 'r', state.range);
+    chart.dispatchAction({ type: 'dataZoom', ...rangeZoom() });
+  }));
+  $('#optIndex').onchange = (e) => { state.index = e.target.checked; persist(); renderChart(true); };
+  $('#optCum').onchange = (e) => { state.cum = e.target.checked; persist(); renderChart(true); };
+  $('#optColor').onchange = (e) => { state.color = e.target.value; persist(); renderCards(); renderChart(true); };
+  document.querySelectorAll('#tPeriodTabs button').forEach((b) => (b.onclick = () => {
+    state.tPeriod = b.dataset.p; persist(); activate('#tPeriodTabs', 'p', state.tPeriod); renderTable();
+  }));
+  document.querySelectorAll('#unitTabs button').forEach((b) => (b.onclick = () => {
+    state.unit = b.dataset.u; persist(); activate('#unitTabs', 'u', state.unit); renderTable();
+  }));
+  activate('#tPeriodTabs', 'p', state.tPeriod);
+  activate('#unitTabs', 'u', state.unit);
+
+  // 初始化
+  $('#optIndex').checked = state.index;
+  $('#optCum').checked = state.cum;
+  $('#optColor').value = state.color;
+  activate('#whoTabs', 'who', state.who);
+  activate('#periodTabs', 'p', state.period);
+  activate('#rangeTabs', 'r', state.range);
+  renderCards();
+  series = aggregate(state.period);
+  renderChart(false);
+})();
