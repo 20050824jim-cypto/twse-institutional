@@ -130,14 +130,16 @@
             const i = ps[0].dataIndex;
             const r = series[i];
             const title = state.period === 'day' ? r.d : `${r.from} ~ ${r.d}（${r.n} 日）`;
-            let h = `<b>${title}</b><br/>`;
+            let h = `<div style="min-width:210px"><b>${title}</b>`;
+            const tipRow = (label, valHtml, bold) =>
+              `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:2px"><span style="${bold ? 'color:#fff;font-weight:700' : ''}">${label}</span><span>${valHtml}</span></div>`;
             for (const [kk, nm] of Object.entries(WHO)) {
               const v = r[kk];
-              h += `<span style="display:inline-block;width:92px;${kk === k ? 'color:#fff;font-weight:700' : ''}">${nm}</span><span style="color:${colorOf(v)}">${f2(v)} 億</span><br/>`;
+              h += tipRow(nm, `<span style="color:${colorOf(v)}">${f2(v)} 億</span>`, kk === k);
             }
-            if (state.cum) h += `<span style="display:inline-block;width:92px">累計(${WHO[k]})</span><span style="color:${colorOf(cum[i])}">${f2(cum[i])} 億</span><br/>`;
-            if (r.ix != null) h += `<span style="display:inline-block;width:92px">加權指數</span><span style="color:#f0b90b">${r.ix.toLocaleString()}</span>`;
-            return h;
+            if (state.cum) h += tipRow(`累計(${WHO[k]})`, `<span style="color:${colorOf(cum[i])}">${f2(cum[i])} 億</span>`);
+            if (r.ix != null) h += tipRow('加權指數', `<span style="color:#f0b90b">${r.ix.toLocaleString()}</span>`);
+            return h + '</div>';
           },
         },
         xAxis: {
@@ -264,6 +266,37 @@
   }));
   activate('#tPeriodTabs', 'p', state.tPeriod);
   activate('#unitTabs', 'u', state.unit);
+
+  // ---- 全螢幕切換 ----
+  const panel = $('#chartPanel');
+  const fsBtn = $('#btnFullscreen');
+  let isFs = false;
+  function applyFs(on) {
+    isFs = on;
+    panel.classList.toggle('fullscreen', on);
+    document.body.classList.toggle('no-scroll', on);
+    fsBtn.textContent = on ? '✕ 退出全螢幕' : '⛶ 全螢幕';
+    requestAnimationFrame(() => chart.resize());
+    setTimeout(() => chart.resize(), 120);
+  }
+  fsBtn.onclick = async () => {
+    if (!isFs) {
+      applyFs(true);
+      try { await panel.requestFullscreen?.(); } catch {}
+    } else {
+      if (document.fullscreenElement) {
+        try { await document.exitFullscreen(); } catch {}
+      }
+      applyFs(false);
+    }
+  };
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && isFs) applyFs(false);
+    else if (document.fullscreenElement === panel) applyFs(true);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isFs) applyFs(false);
+  });
 
   // 初始化
   $('#optIndex').checked = state.index;
