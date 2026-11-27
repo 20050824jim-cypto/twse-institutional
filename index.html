@@ -13,13 +13,30 @@
   <meta property="og:description" content="視覺化查看台股外資、投信、自營商每日／週／月買賣超差額與加權指數趨勢（2004 年至今）。" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://20050824jim-cypto.github.io/twse-institutional/" />
+  <meta property="og:image" content="https://20050824jim-cypto.github.io/twse-institutional/assets/logo.png" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:image" content="https://20050824jim-cypto.github.io/twse-institutional/assets/logo.png" />
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="512x512" href="assets/favicon.png" />
+  <link rel="apple-touch-icon" href="assets/favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Tenor+Sans&display=swap" rel="stylesheet" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "WebSite",
     "name": "Stock Strategy Station",
     "alternateName": ["stock strategy station", "SSS", "台股三大法人買賣超趨勢圖"],
-    "url": "https://20050824jim-cypto.github.io/twse-institutional/"
+    "url": "https://20050824jim-cypto.github.io/twse-institutional/",
+    "publisher": {
+      "@type": "Organization",
+      "name": "Stock Strategy Station",
+      "logo": {
+        "@type": "ImageObject",
+        "url": "https://20050824jim-cypto.github.io/twse-institutional/assets/logo.png"
+      }
+    }
   }
   </script>
   <link rel="stylesheet" href="style.css" />
@@ -29,9 +46,12 @@
 <body>
   <div class="wrap">
     <header>
-      <div>
-        <h1>Stock Strategy Station <span style="font-size:15px;font-weight:500;color:#8c93a3">台股三大法人買賣超</span></h1>
-        <div class="sub">資料來源：臺灣證券交易所 BFI82U 三大法人買賣金額統計表 ・ <span id="updated"></span></div>
+      <div class="brand">
+        <img src="assets/favicon.svg" alt="Stock Strategy Station Logo" class="brand-logo" />
+        <div>
+          <h1 class="brand-title"><span class="brand-en">STOCK STRATEGY STATION</span> <span class="brand-zh">台股三大法人買賣超</span></h1>
+          <div class="sub">資料來源：臺灣證券交易所 BFI82U 三大法人買賣金額統計表 ・ <span id="updated"></span></div>
+        </div>
       </div>
       <div class="toggles">
         <label><input type="checkbox" id="optIndex" checked /> 加權指數</label>
