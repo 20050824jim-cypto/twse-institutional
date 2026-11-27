@@ -43,7 +43,7 @@
 
   // ---- 狀態 ----
   const state = Object.assign(
-    { who: 'fi', period: 'day', tPeriod: 'day', unit: 'yi', range: 6, index: true, cum: false, color: 'tw' },
+    { who: 'fi', period: 'day', tPeriod: 'day', unit: 'yi', range: 6, index: true, cum: false, color: 'intl' },
     JSON.parse(localStorage.getItem('twse-inst-state') || '{}')
   );
   const persist = () => localStorage.setItem('twse-inst-state', JSON.stringify(state));
