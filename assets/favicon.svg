@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="96" fill="#0B0E14"/>
+  <g transform="translate(256, 256) scale(1.12) skewX(-12)" fill="#F0B90B">
+    <path d="M 148,-142 L -42.54,-142 A 74,74 0 0 0 -94.87,-15.67 L -25.20,54 L 28.54,54 L -68.00,-42.54 A 36,36 0 0 1 -42.54,-104 L 110,-104 Z"/>
+    <path d="M 148,-142 L -42.54,-142 A 74,74 0 0 0 -94.87,-15.67 L -25.20,54 L 28.54,54 L -68.00,-42.54 A 36,36 0 0 1 -42.54,-104 L 110,-104 Z" transform="rotate(180)"/>
+  </g>
+</svg>
