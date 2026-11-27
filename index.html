@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>台股三大法人買賣超趨勢圖 | 外資・投信・自營商歷史數據</title>
+  <meta name="description" content="台股三大法人（外資、投信、自營商）每日、每週、每月買賣超柱狀圖與加權指數走勢對照，收錄自 2004 年起完整歷史資料並每日收盤後自動更新。" />
+  <meta name="keywords" content="台股,三大法人,買賣超,外資,投信,自營商,加權指數,趨勢圖,BFI82U,證交所" />
+  <meta property="og:title" content="台股三大法人買賣超趨勢圖" />
+  <meta property="og:description" content="視覺化查看台股外資、投信、自營商每日／週／月買賣超差額與加權指數趨勢（2004 年至今）。" />
+  <meta property="og:type" content="website" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+  <script src="data/data.js"></script>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>台股三大法人買賣超</h1>
+        <div class="sub">資料來源：臺灣證券交易所 BFI82U 三大法人買賣金額統計表 ・ <span id="updated"></span></div>
+      </div>
+      <div class="toggles">
+        <label><input type="checkbox" id="optIndex" checked /> 加權指數</label>
+        <label><input type="checkbox" id="optCum" /> 累計買賣超</label>
+        <select id="optColor">
+          <option value="tw">台股配色 (紅買綠賣)</option>
+          <option value="intl">國際配色 (綠買紅賣)</option>
+        </select>
+      </div>
+    </header>
+
+    <section class="cards" id="cards"></section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div class="tabs" id="whoTabs">
+          <button data-who="fi" class="active">外資</button>
+          <button data-who="it">投信</button>
+          <button data-who="dl">自營商</button>
+          <button data-who="tot">三大法人合計</button>
+        </div>
+        <div class="right">
+          <div class="tabs small" id="periodTabs">
+            <button data-p="day" class="active">日</button>
+            <button data-p="week">週</button>
+            <button data-p="month">月</button>
+          </div>
+          <div class="tabs small" id="rangeTabs">
+            <button data-r="1">1M</button>
+            <button data-r="3">3M</button>
+            <button data-r="6" class="active">6M</button>
+            <button data-r="12">1Y</button>
+            <button data-r="36">3Y</button>
+            <button data-r="60">5Y</button>
+            <button data-r="0">全部</button>
+          </div>
+        </div>
+      </div>
+      <div id="chart"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div class="title-group">
+          <h2 id="tableTitle">三大法人買賣超明細</h2>
+          <div class="tabs small" id="tPeriodTabs">
+            <button data-p="day" class="active">日</button>
+            <button data-p="week">週</button>
+            <button data-p="month">月</button>
+          </div>
+          <div class="tabs small" id="unitTabs">
+            <button data-u="yi" class="active">億元</button>
+            <button data-u="bn">十億</button>
+          </div>
+        </div>
+        <span class="unit" id="tableUpdated"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="cg">
+          <thead><tr>
+            <th>時間</th><th>外資</th><th>投信</th><th>自營商<br/><small>自行買賣</small></th><th>自營商<br/><small>避險</small></th>
+            <th>自營商<br/><small>合計</small></th><th>三大法人<br/><small>合計</small></th><th>加權指數</th><th>漲跌</th>
+          </tr></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </section>
+    <footer>自營商 = 自營商(自行買賣) + 自營商(避險)；外資 = 外資及陸資(不含外資自營商)。執行「更新資料.bat」可抓取最新資料。</footer>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
