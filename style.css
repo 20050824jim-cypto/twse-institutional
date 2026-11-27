@@ -1,7 +1,12 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: #0b0e14; color: #d1d4dc; font-family: -apple-system, "Segoe UI", "Microsoft JhengHei", sans-serif; }
 .wrap { max-width: 1400px; margin: 0 auto; padding: 20px; }
-header { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+.brand { display: flex; align-items: center; gap: 14px; }
+.brand-logo { width: 46px; height: 46px; border-radius: 10px; border: 1px solid #262c3a; flex-shrink: 0; }
+.brand-title { margin: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; }
+.brand-en { font-family: 'Tenor Sans', sans-serif; font-size: 22px; font-weight: 400; letter-spacing: 3px; color: #f0b90b; display: inline-block; transform: skewX(-16deg); }
+.brand-zh { font-size: 14px; font-weight: 500; color: #8c93a3; }
 h1 { margin: 0; font-size: 24px; color: #fff; }
 h2 { margin: 0; font-size: 16px; color: #fff; }
 .sub { color: #7d8394; font-size: 13px; margin-top: 4px; }
