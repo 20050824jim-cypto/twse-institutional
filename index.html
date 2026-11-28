@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="google-site-verification" content="1anA9vAUaqjYcCBgn_YuDlc3P2YGOXx69ha_1N5Pi8M" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Stock Strategy Station | 台股三大法人買賣超趨勢圖</title>
+  <title>Stock Strategy Station</title>
   <meta name="description" content="Stock Strategy Station — 台股三大法人（外資、投信、自營商）每日、每週、每月買賣超柱狀圖與加權指數走勢對照，收錄自 2004 年起完整歷史資料並每日收盤後自動更新。" />
   <meta name="keywords" content="Stock Strategy Station,stock strategy station,SSS,台股,三大法人,買賣超,外資,投信,自營商,加權指數,趨勢圖,BFI82U,證交所" />
   <link rel="canonical" href="https://20050824jim-cypto.github.io/twse-institutional/" />
   <meta property="og:site_name" content="Stock Strategy Station" />
-  <meta property="og:title" content="Stock Strategy Station | 台股三大法人買賣超趨勢圖" />
+  <meta property="og:title" content="Stock Strategy Station" />
   <meta property="og:description" content="視覺化查看台股外資、投信、自營商每日／週／月買賣超差額與加權指數趨勢（2004 年至今）。" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://20050824jim-cypto.github.io/twse-institutional/" />
@@ -49,7 +49,7 @@
       <div class="brand">
         <img src="assets/favicon.svg" alt="Stock Strategy Station Logo" class="brand-logo" />
         <div>
-          <h1 class="brand-title"><span class="brand-en">STOCK STRATEGY STATION</span> <span class="brand-zh">台股三大法人買賣超</span></h1>
+          <h1 class="brand-title"><span class="brand-en">STOCK STRATEGY STATION</span></h1>
           <div class="sub">資料來源：臺灣證券交易所 BFI82U 三大法人買賣金額統計表 ・ <span id="updated"></span></div>
         </div>
       </div>
@@ -91,7 +91,15 @@
           <button id="btnFullscreen" class="fs-btn" title="全螢幕檢視 (Esc 退出)">⛶ 全螢幕</button>
         </div>
       </div>
-      <div id="chart"></div>
+      <div class="chart-stage">
+        <div id="chart"></div>
+        <div id="yAxisLeft" class="y-drag left" title="上下拖曳縮放左側億元軸｜按住 Shift 拖曳可上下平移｜點兩下重設"></div>
+        <div id="yAxisRight" class="y-drag right" title="上下拖曳縮放右側指數縱軸（仿 TradingView）｜按住 Shift 拖曳可平移｜點兩下重設"></div>
+        <div class="axis-tools">
+          <button id="btnLog" class="axis-btn" title="切換對數價格座標 (Log)">Log</button>
+          <button id="btnAuto" class="axis-btn active" title="恢復縱軸自動縮放 (Auto)">Auto</button>
+        </div>
+      </div>
     </section>
 
     <section class="panel">
