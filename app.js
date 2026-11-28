@@ -46,8 +46,8 @@
     { who: 'fi', period: 'day', tPeriod: 'day', unit: 'yi', range: 6, index: true, cum: false, color: 'intl', log: false },
     JSON.parse(localStorage.getItem('twse-inst-state') || '{}')
   );
-  // 手動縱軸範圍 (0 = 左側億元軸, 1 = 右側加權指數軸；null = Auto 自動)
-  const yBounds = { 0: null, 1: null };
+  // 手動縱軸範圍 (0 = 左側億元軸, 1 = 右側加權指數軸, 2 = 累計買賣超軸；null = Auto 自動)
+  const yBounds = { 0: null, 1: null, 2: null };
   const persist = () => localStorage.setItem('twse-inst-state', JSON.stringify(state));
   const colors = () => (state.color === 'tw' ? { buy: '#f6465d', sell: '#0ecb81' } : { buy: '#0ecb81', sell: '#f6465d' });
   const f2 = (v) => (v > 0 ? '+' : '') + v.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -163,7 +163,11 @@
             axisLabel: { color: '#f0b90b', formatter: (v) => Math.round(v).toLocaleString() },
             splitLine: { show: false },
           },
-          { type: 'value', show: false, scale: false },
+          {
+            type: 'value', show: false, scale: false,
+            min: yBounds[2] ? yBounds[2][0] : null,
+            max: yBounds[2] ? yBounds[2][1] : null,
+          },
         ],
         dataZoom: [
           { type: 'inside', ...zoom },
@@ -282,7 +286,7 @@
   const yAxisLeftEl = $('#yAxisLeft');
 
   function syncAxisUi() {
-    const isAuto = !yBounds[0] && !yBounds[1];
+    const isAuto = !yBounds[0] && !yBounds[1] && !yBounds[2];
     btnAuto.classList.toggle('active', isAuto);
     btnLog.classList.toggle('active', !!state.log);
     yAxisRightEl.style.display = state.index ? '' : 'none';
@@ -299,9 +303,11 @@
   }
 
   function applyYBounds() {
-    const upd = [{}, {}, {}];
-    upd[0] = yBounds[0] ? { min: yBounds[0][0], max: yBounds[0][1] } : { min: null, max: null };
-    upd[1] = yBounds[1] ? { min: yBounds[1][0], max: yBounds[1][1] } : { min: null, max: null };
+    const upd = [
+      yBounds[0] ? { min: yBounds[0][0], max: yBounds[0][1] } : { min: null, max: null },
+      yBounds[1] ? { min: yBounds[1][0], max: yBounds[1][1] } : { min: null, max: null },
+      yBounds[2] ? { min: yBounds[2][0], max: yBounds[2][1] } : { min: null, max: null },
+    ];
     chart.setOption({ yAxis: upd });
     syncAxisUi();
   }
@@ -339,18 +345,33 @@
       e.preventDefault();
       el.setPointerCapture(e.pointerId);
       el.classList.add('dragging');
-      drag = { y0: e.clientY, ext0: getAxisExtent(idx), pan: e.shiftKey || e.button === 2, h: el.clientHeight };
+      const syncAll = idx === 1; // 拖曳右側價格軸時，連同柱狀圖與累計線一起聯動縮放／移動；左側軸可單獨微調柱狀圖
+      drag = {
+        y0: e.clientY,
+        ext0: getAxisExtent(0),
+        ext1: state.index ? getAxisExtent(1) : null,
+        ext2: state.cum ? getAxisExtent(2) : null,
+        syncAll,
+        pan: e.shiftKey || e.button === 2,
+        h: el.clientHeight,
+      };
     });
     el.addEventListener('pointermove', (e) => {
       if (!drag) return;
       const dy = e.clientY - drag.y0;
-      const isLog = idx === 1 && state.log;
-      if (drag.pan) {
-        yBounds[idx] = panExtent(drag.ext0, dy, drag.h, isLog);
+      const factor = Math.exp(dy * 0.006);
+      if (drag.syncAll) {
+        if (drag.pan) {
+          yBounds[0] = panExtent(drag.ext0, dy, drag.h, false);
+          if (drag.ext1) yBounds[1] = panExtent(drag.ext1, dy, drag.h, state.log);
+          if (drag.ext2) yBounds[2] = panExtent(drag.ext2, dy, drag.h, false);
+        } else {
+          yBounds[0] = scaleExtent(drag.ext0, factor, false);
+          if (drag.ext1) yBounds[1] = scaleExtent(drag.ext1, factor, state.log);
+          if (drag.ext2) yBounds[2] = scaleExtent(drag.ext2, factor, false);
+        }
       } else {
-        // 仿 TradingView：往上拖放大（拉長縱軸），往下拖縮小（壓扁縱軸）
-        const factor = Math.exp(dy * 0.006);
-        yBounds[idx] = scaleExtent(drag.ext0, factor, isLog);
+        yBounds[0] = drag.pan ? panExtent(drag.ext0, dy, drag.h, false) : scaleExtent(drag.ext0, factor, false);
       }
       applyYBounds();
     });
@@ -359,39 +380,62 @@
     el.addEventListener('pointercancel', endDrag);
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const isLog = idx === 1 && state.log;
       const factor = Math.exp(e.deltaY * 0.0012);
-      yBounds[idx] = scaleExtent(getAxisExtent(idx), factor, isLog);
+      if (idx === 1) {
+        yBounds[0] = scaleExtent(getAxisExtent(0), factor, false);
+        if (state.index) yBounds[1] = scaleExtent(getAxisExtent(1), factor, state.log);
+        if (state.cum) yBounds[2] = scaleExtent(getAxisExtent(2), factor, false);
+      } else {
+        yBounds[0] = scaleExtent(getAxisExtent(0), factor, false);
+      }
       applyYBounds();
     }, { passive: false });
     el.addEventListener('dblclick', () => {
-      yBounds[idx] = null;
+      yBounds[0] = null; yBounds[1] = null; yBounds[2] = null;
       applyYBounds();
     });
   }
   bindYAxisControl(yAxisLeftEl, 0);
   bindYAxisControl(yAxisRightEl, 1);
 
-  // 當手動解鎖右側縱軸時，直接在主圖區上下拖曳也能同步平移指數曲線（仿 TradingView）
+  // 在主圖區按住上下拖曳時，柱狀圖（左軸）＋加權指數（右軸）＋累計線一起同步上下移動（仿 TradingView）
   const chartEl = $('#chart');
   let chartPan = null;
   chartEl.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || !state.index || !yBounds[1]) return;
+    if (e.button !== 0) return;
     const rect = chartEl.getBoundingClientRect();
+    const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    if (y < 40 || y > rect.height - 80) return;
-    chartPan = { y0: e.clientY, ext0: [...yBounds[1]], h: rect.height - 120 };
+    if (x < 70 || x > rect.width - 80 || y < 40 || y > rect.height - 80) return;
+    chartPan = {
+      x0: e.clientX,
+      y0: e.clientY,
+      active: !!(yBounds[0] || yBounds[1] || yBounds[2]),
+      ext0: getAxisExtent(0),
+      ext1: state.index ? getAxisExtent(1) : null,
+      ext2: state.cum ? getAxisExtent(2) : null,
+      h: rect.height - 120,
+    };
   });
   window.addEventListener('pointermove', (e) => {
     if (!chartPan) return;
+    const dx = e.clientX - chartPan.x0;
     const dy = e.clientY - chartPan.y0;
+    if (!chartPan.active) {
+      // Auto 模式下，有明顯縱向拖曳意圖即自動切換並一起移動
+      if (Math.abs(dy) < 10 || Math.abs(dy) < Math.abs(dx) * 0.8) return;
+      chartPan.active = true;
+    }
     if (Math.abs(dy) < 2) return;
-    yBounds[1] = panExtent(chartPan.ext0, dy, chartPan.h, state.log);
+    yBounds[0] = panExtent(chartPan.ext0, dy, chartPan.h, false);
+    if (chartPan.ext1) yBounds[1] = panExtent(chartPan.ext1, dy, chartPan.h, state.log);
+    if (chartPan.ext2) yBounds[2] = panExtent(chartPan.ext2, dy, chartPan.h, false);
     applyYBounds();
   });
   window.addEventListener('pointerup', () => { chartPan = null; });
+  window.addEventListener('pointercancel', () => { chartPan = null; });
 
-  btnAuto.onclick = () => { yBounds[0] = null; yBounds[1] = null; applyYBounds(); };
+  btnAuto.onclick = () => { yBounds[0] = null; yBounds[1] = null; yBounds[2] = null; applyYBounds(); };
   btnLog.onclick = () => {
     state.log = !state.log;
     yBounds[1] = null;
