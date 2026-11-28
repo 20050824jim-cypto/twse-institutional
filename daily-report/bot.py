@@ -724,10 +724,12 @@ def fetch_upcoming_econ_calendar(days: int = 7) -> list[dict[str, Any]]:
                 continue
             seen_keys.add(dedup_key)
 
+            short_map = {"US": "美", "TW": "台", "EU": "歐", "JP": "日", "CN": "中"}
             country_lbl, base_col = flag_map.get(cc, (cc, "#475569"))
             events.append({
                 "ts": int(dt_tw.timestamp()),
                 "country": cc,
+                "short_cc": short_map.get(cc, cc),
                 "country_lbl": country_lbl,
                 "color": base_col if tier >= 3 else "#d97706",
                 "tier": tier,
@@ -737,6 +739,8 @@ def fetch_upcoming_econ_calendar(days: int = 7) -> list[dict[str, Any]]:
                 "raw_title": raw_t,
                 "forecast": _fmt_econ_val(it.get("forecast"), it.get("unit"), it.get("scale")),
                 "previous": _fmt_econ_val(it.get("previous"), it.get("unit"), it.get("scale")),
+                "forecast_num": _to_float(it.get("forecast")),
+                "previous_num": _to_float(it.get("previous")),
             })
     except Exception:
         pass
@@ -752,13 +756,16 @@ def fetch_upcoming_econ_calendar(days: int = 7) -> list[dict[str, Any]]:
                 if dt_tw < now or dt_tw > now + timedelta(days=days):
                     continue
                 tier = 3 if it["impact"] == "High" else 2
+                f_str, p_str = it.get("forecast") or "—", it.get("previous") or "—"
                 events.append({
-                    "ts": int(dt_tw.timestamp()), "country": "US", "country_lbl": "🇺🇸 美國",
+                    "ts": int(dt_tw.timestamp()), "country": "US", "short_cc": "美", "country_lbl": "🇺🇸 美國",
                     "color": "#dc2626" if tier >= 3 else "#d97706", "tier": tier,
                     "tier_lbl": "重磅" if tier >= 3 else "關鍵",
                     "date_lbl": f"{dt_tw.strftime('%m/%d')}({TW_WEEKDAYS[dt_tw.weekday()]}) {dt_tw.strftime('%H:%M')}",
                     "title": _translate_econ_title("US", it.get("title", "")), "raw_title": it.get("title", ""),
-                    "forecast": it.get("forecast") or "—", "previous": it.get("previous") or "—",
+                    "forecast": f_str, "previous": p_str,
+                    "forecast_num": _to_float(re.sub(r"[KMBTkmbt$]", "", f_str)),
+                    "previous_num": _to_float(re.sub(r"[KMBTkmbt$]", "", p_str)),
                 })
         except Exception:
             pass
@@ -882,210 +889,99 @@ def summarize_situation(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # ===========================================================================
-# 🆕 白話盤勢與經濟局勢解說生成器（文字闡述，搭配 3 張圖表一起讀）
+# 🆕 精簡白話盤勢與經濟局勢速讀（最先傳送，~300 字 10 秒讀完）
 # ===========================================================================
 def build_narrative_commentary(data: dict[str, Any]) -> str:
     s = summarize_situation(data)
     idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
-    twii, tsmc, gspc, sox, tsm_adr, rut = (
+    twii, tsmc, gspc, sox, tsm_adr = (
         _find(idx, "^TWII"), _find(idx, "2330.TW"), _find(idx, "^GSPC"),
-        _find(idx, "^SOX"), _find(idx, "TSM"), _find(idx, "^RUT"),
+        _find(idx, "^SOX"), _find(idx, "TSM"),
     )
-    vix, gold, oil, twd = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F"), _find(mac, "TWD=X")
+    vix, gold, oil = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F")
     twse, taifex, tw_m, us_m = data["twse"], data["taifex"], data["tw_macro"], data["us_macro"]
-    bls, bea, tr, fis = us_m.get("bls", {}), us_m.get("bea", {}), us_m.get("treasury", {}), us_m.get("fiscal", {})
+    bls, bea, tr = us_m.get("bls", {}), us_m.get("bea", {}), us_m.get("treasury", {})
     hour_tw = datetime.fromtimestamp(data["ts"], tz=TZ_TW).hour
-    session_tag = "早盤前瞻" if hour_tw < 14 else "盤後解讀"
+    session_tag = "早盤前瞻" if hour_tw < 14 else "盤後速讀"
 
-    # 1. 股票盤面解讀（台股技術＋台積電＋美股連動＋法人籌碼與匯率）
-    stock_paras: list[str] = []
+    # 1. 股票盤面（精簡 2 句）
+    stock_bits: list[str] = []
     if twii:
         p, m20, m60 = twii["price"], twii.get("ma20"), twii.get("ma60")
-        p1, p5, dd = twii.get("pct_1d"), twii.get("pct_5d"), twii.get("dd_6m")
-        tsmc_s = f"，權值指標台積電報 {tsmc['price']:,.0f} 元（{_fmt_pct(tsmc['pct_1d'])}）" if tsmc else ""
+        p1, p5 = twii.get("pct_1d"), twii.get("pct_5d")
+        tsmc_s = f"、台積電 {tsmc['price']:,.0f}({_fmt_pct(tsmc['pct_1d'])})" if tsmc else ""
         if m20 and m60 and p < m20 and p < m60:
-            reb = f"近 5 日雖出現 {_fmt_pct(p5)} 反彈，" if (p5 or 0) >= 2.0 else f"近 5 日走勢 {_fmt_pct(p5)}，"
-            stock_paras.append(
-                f"台股加權目前收 {p:,.0f} 點（日 {_fmt_pct(p1)}、距半年高點回檔 {_fmt_pct(dd)}）{tsmc_s}，整體仍落在月線（{m20:,.0f}）與季線（{m60:,.0f}）下方的修正架構。{reb}短線先以「跌深反彈」看待，後續必須帶量站回月線 {m20:,.0f} 點之上，盤勢才有機會轉強。"
-            )
+            reb = f"，5日彈 {_fmt_pct(p5)} 先看跌深反彈" if (p5 or 0) >= 2.0 else ""
+            stock_bits.append(f"台股 {p:,.0f}({_fmt_pct(p1)}){tsmc_s}，仍在月線 {m20:,.0f}／季線 {m60:,.0f} 下方{reb}")
         elif m20 and m60 and p >= m60 and p < m20:
-            stock_paras.append(
-                f"台股收 {p:,.0f} 點（日 {_fmt_pct(p1)}）{tsmc_s}，雖跌破月線（{m20:,.0f}）但仍守在季線（{m60:,.0f}）上方，屬於中期多頭中的高檔震盪整理盤，季線可視為波段關鍵防守位。"
-            )
+            stock_bits.append(f"台股 {p:,.0f}({_fmt_pct(p1)}){tsmc_s}，破月線 {m20:,.0f} 守季線 {m60:,.0f} 屬高檔整理")
         elif m20 and m60:
-            stock_paras.append(
-                f"台股收 {p:,.0f} 點（日 {_fmt_pct(p1)}）{tsmc_s}，穩站月線（{m20:,.0f}）與季線（{m60:,.0f}）之上，維持多頭排列格局，只要不爆量跌破月線都可偏多看待。"
-            )
+            stock_bits.append(f"台股 {p:,.0f}({_fmt_pct(p1)}){tsmc_s}，站穩月季線上維持多頭")
         else:
-            stock_paras.append(f"台股加權最新報 {p:,.0f} 點（日 {_fmt_pct(p1)}）{tsmc_s}。")
+            stock_bits.append(f"台股 {p:,.0f}({_fmt_pct(p1)}){tsmc_s}")
 
-    if sox and gspc:
-        sox_1d, gspc_1d = sox.get("pct_1d") or 0, gspc.get("pct_1d") or 0
-        adr_s = f"、台積電 ADR {_fmt_pct(tsm_adr['pct_1d'])}" if tsm_adr else ""
-        if sox_1d >= 2.0:
-            pos_note = "不過費半本身仍壓在季線之下，若早盤開高切忌盲目追價，先看權值股能否延續買氣。" if (sox.get("bias_60") or 0) < 0 else "科技多頭氣勢強勁，有助帶動台股電子權值續攻。"
-            stock_paras.append(f"美股連動面，隔夜 S&P 500 {_fmt_pct(gspc_1d)}、費城半導體大漲 {_fmt_pct(sox_1d)}{adr_s}，明顯提振市場情緒；{pos_note}")
-        elif sox_1d <= -2.0:
-            stock_paras.append(f"美股隔夜承壓，S&P 500 {_fmt_pct(gspc_1d)}、費半重挫 {_fmt_pct(sox_1d)}{adr_s}，台股電子權值短線賣壓較重，建議先等盤中量縮止穩再評估。")
-        else:
-            stock_paras.append(f"美股隔夜走勢平穩（S&P 500 {_fmt_pct(gspc_1d)}、費半 {_fmt_pct(sox_1d)}{adr_s}），台股盤面將回歸內外資籌碼角力。")
+    if sox:
+        adr_s = f"、台積ADR {_fmt_pct(tsm_adr['pct_1d'])}" if tsm_adr else ""
+        stock_bits.append(f"費半 {_fmt_pct(sox['pct_1d'])}{adr_s}")
 
     f_spot = twse.get("institutional", {}).get("foreign")
     t_spot = twse.get("institutional", {}).get("trust")
     f_oi = taifex.get("tx_oi", {}).get("外資及陸資", {}).get("net_oi")
-    pcr = taifex.get("pcr", {}).get("oi_ratio")
-    m_diff = twse.get("margin", {}).get("diff_bn")
-    twd_s = f"搭配台幣匯率報 {twd['price']:.2f} 元（{'偏弱反映外資匯出壓力' if twd['price'] >= 32.3 else '相對持穩'}），" if twd and twd.get("price") else ""
-
     if f_spot is not None and f_oi is not None:
         if f_spot < -100 and f_oi <= -35000:
-            trust_note = f"投信雖逢低承接 +{t_spot:.0f} 億護盤，" if (t_spot or 0) > 15 else ""
-            marg_note = f"所幸融資同步減肥 {m_diff:+.1f} 億清洗浮額，" if (m_diff or 0) < -10 else ""
-            pcr_note = f"選擇權 P/C 比僅 {pcr:.1f}%（偏空），" if (pcr is not None and pcr < 85) else ""
-            stock_paras.append(
-                f"籌碼面是目前最大壓力：外資現貨賣超 {abs(f_spot):.0f} 億，台指期更握有 {abs(f_oi):,} 口巨額淨空單，{pcr_note}{twd_s}{trust_note}{marg_note}屬於標準「外資避險偏空、內資逢低承接」的土洋對作盤，在外資空單明顯回補前，大盤上檔容易遇壓。"
-            )
+            t_s = f"、投信 +{t_spot:.0f}億撐盤" if (t_spot or 0) > 15 else ""
+            stock_bits.append(f"外資賣 {abs(f_spot):.0f}億＋期貨空單 {abs(f_oi)/10000:.1f}萬口{t_s}（土洋對作）")
         elif f_spot > 100 and f_oi > -20000:
-            stock_paras.append(
-                f"籌碼面明顯轉多：外資現貨回補 +{f_spot:.0f} 億、期貨淨口數 {f_oi:+,d} 口，{twd_s}外資資金回流有助大盤站穩腳步。"
-            )
+            stock_bits.append(f"外資買 +{f_spot:.0f}億、期貨 {f_oi:+,d}口，籌碼轉多")
         else:
-            t_txt = f"、投信 {t_spot:+.0f} 億" if t_spot is not None else ""
-            stock_paras.append(
-                f"籌碼面暫屬中性：外資現貨 {f_spot:+.0f} 億{t_txt}，外資台指期淨口數 {f_oi:+,d} 口，{twd_s}後續緊盯外資空單是否收斂。"
-            )
+            stock_bits.append(f"外資現貨 {f_spot:+.0f}億、期貨 {f_oi:+,d}口")
     elif f_oi is not None:
-        tone = "避險空單水位偏高，指數上攻仍有阻力" if f_oi <= -35000 else "期貨籌碼結構相對平穩"
-        pcr_note = f"、選擇權 P/C 比 {pcr:.1f}%" if pcr is not None else ""
-        stock_paras.append(f"期權籌碼方面，外資台指期淨口數 {f_oi:+,d} 口{pcr_note}，{twd_s}{tone}。")
+        stock_bits.append(f"外資期貨 {f_oi:+,d}口")
 
-    # 2. 經濟局勢解說（美國＋台灣＋今日輪替專題白話翻譯）
-    macro_paras: list[str] = []
+    # 2. 經濟局勢（美台各 1 句）
+    macro_bits: list[str] = []
     cpi_v, ppi_v, pce_v = bls.get("cpi", {}).get("yoy"), bls.get("ppi", {}).get("yoy"), bea.get("core_pce", {}).get("yoy")
-    gdp_v, unemp_v, nf_v, y10 = bea.get("gdp", {}).get("val"), bls.get("unemp", {}).get("val"), bls.get("nonfarm_k", {}).get("diff"), tr.get("y10")
+    gdp_v, unemp_v, y10 = bea.get("gdp", {}).get("val"), bls.get("unemp", {}).get("val"), tr.get("y10")
     if y10 is not None:
-        growth_bits = "、".join(x for x in [
-            f"實質 GDP {_fmt_num(gdp_v, '+.1f', '%')}" if gdp_v is not None else "",
-            f"失業率 {_fmt_num(unemp_v, '.1f', '%')}" if unemp_v is not None else "",
-            f"非農 {_fmt_num(nf_v, '+.0f', 'K')}" if nf_v is not None else "",
-        ] if x)
-        infl_bits = "、".join(x for x in [
-            f"CPI {_fmt_num(cpi_v, '.2f', '%')}" if cpi_v is not None else "",
-            f"核心 PCE {_fmt_num(pce_v, '.2f', '%')}" if pce_v is not None else "",
-            f"上游 PPI {_fmt_num(ppi_v, '.2f', '%')}" if ppi_v is not None else "",
-        ] if x)
         if (ppi_v or 0) >= 3.5 or (cpi_v or 0) >= 3.0 or (pce_v or 0) >= 2.8:
-            macro_paras.append(
-                f"美國經濟目前並非衰退問題（{growth_bits or '基本面尚穩'}），真正的核心壓力是「通膨黏著甚至回溫」——{infl_bits}，這直接把 10 年期美債殖利率推到 {y10:.2f}% 高檔，壓縮聯準會降息空間並牽制科技股估值。"
-            )
+            macro_bits.append(f"美國成長穩（GDP {_fmt_num(gdp_v, '+.1f', '%')}、失業 {_fmt_num(unemp_v, '.1f', '%')}）但通膨偏黏（CPI {_fmt_num(cpi_v, '.2f', '%')}、PPI {_fmt_num(ppi_v, '.2f', '%')}），10Y 美債 {y10:.2f}% 壓抑估值")
         elif (unemp_v or 0) >= 4.5:
-            macro_paras.append(f"美國就業市場出現降溫（失業率升至 {unemp_v:.1f}%），雖有助通膨回落與聯準會轉鴿，但市場重心正轉向擔憂景氣放緩（美債 10Y 報 {y10:.2f}%）。")
+            macro_bits.append(f"美國失業率升至 {unemp_v:.1f}% 顯現降溫，關注降息與放緩（10Y 美債 {y10:.2f}%）")
         else:
-            macro_paras.append(f"美國總經維持溫和擴張（{growth_bits}；{infl_bits}），美債 10Y 報 {y10:.2f}%，整體偏向軟著陸格局。")
+            macro_bits.append(f"美國溫和擴張（GDP {_fmt_num(gdp_v, '+.1f', '%')}、核心PCE {_fmt_num(pce_v, '.2f', '%')}），10Y 美債 {y10:.2f}% 偏軟著陸")
 
     cyc = tw_m.get("cycle")
-    exp_v, semi_v = tw_m.get("export", {}).get("yoy"), tw_m.get("semi_imp", {}).get("yoy")
     if cyc:
-        tw_bits = "、".join(x for x in [
-            f"海關出口年增 {_fmt_num(exp_v, '+.1f', '%')}" if exp_v is not None else "",
-            f"半導體設備進口 {_fmt_num(semi_v, '+.1f', '%')}" if semi_v is not None else "",
-        ] if x)
         if cyc["signal"] == "紅" and cyc.get("ratio_down", 0) >= 3:
-            macro_paras.append(
-                f"台灣呈現典型的「實體火熱、領先鈍化」：AI 供應鏈帶動{tw_bits or '出口暢旺'}，景氣已連亮 {cyc['streak']} 顆紅燈（{cyc['score']} 分）；但衡量成長斜率的『領先÷落後』卻連 {cyc['ratio_down']} 個月下滑，顯示景氣進入高原中後段——這正是為何基本面亮眼，股市卻更容易出現高檔利多鈍化與洗盤。"
-            )
-        elif cyc["signal"] == "藍":
-            macro_paras.append(f"台灣景氣亮藍燈（{cyc['score']} 分），實體雖處谷底，但歷史經驗往往是中長線分批布局的甜蜜區。")
+            macro_bits.append(f"台灣連 {cyc['streak']} 紅燈({cyc['score']}分)但領先÷落後連 {cyc['ratio_down']} 降，基本面熱但高檔易洗盤")
         else:
-            pmi_v = tw_m.get("pmi", {}).get("pmi")
-            macro_paras.append(f"台灣景氣維持{cyc['signal']}燈（{cyc['score']} 分），{tw_bits or '出口持穩'}、製造業 PMI {_fmt_num(pmi_v, '.1f')}，基本面支撐穩健。")
+            macro_bits.append(f"台灣{cyc['signal']}燈({cyc['score']}分)，基本面穩健")
 
-    # 今日美國專題補充白話解讀
-    tk = data["theme_key"]
-    if tk == "inflation":
-        macro_paras.append(f"📌 今日美國專題解讀：上游 PPI（{_fmt_num(ppi_v, '.2f', '%')}）已明顯高於終端 CPI，若未來幾個月成本轉嫁到消費者身上，將成壓抑股市估值的最大風險；所幸時薪年增（{_fmt_num(bls.get('wage', {}).get('yoy'), '.2f', '%')}）尚在可控區間。")
-    elif tk == "labor":
-        macro_paras.append(f"📌 今日美國專題解讀：非農 {_fmt_num(nf_v, '+.0f', 'K')} 搭配 JOLTS 職缺 {_fmt_num(bls.get('jolts_m', {}).get('val'), '.2f', ' 百萬人')}，顯示美國企業並未大規模裁員、就業底氣足，但同時也代表聯準會不必急著救市降息。")
-    elif tk == "yields":
-        macro_paras.append(f"📌 今日美國專題解讀：從 1M→30Y 殖利率曲線來看，整條曲線半年來明顯上移，10Y-2Y 利差 {_fmt_num(tr.get('spread_10_2'), '+.2f', '%')} 雖無倒掛，但長端利率偏高對高本益比成長股仍是逆風。")
-    elif tk == "growth":
-        macro_paras.append(f"📌 今日美國專題解讀：佔美國 GDP 七成的個人消費仍維持 {_fmt_num(bea.get('consumption', {}).get('val'), '+.1f', '%')} 擴張，但個人儲蓄率降至 {_fmt_num(bea.get('saving_rate', {}).get('val'), '.1f', '%')} 偏低水位，後續須留意高利率是否侵蝕消費續航力。")
-    else:
-        rut_s = f"羅素 2000（{_fmt_pct(rut['pct_1d'])}）" if rut else "中小型股"
-        macro_paras.append(f"📌 今日美國專題解讀：美國國債規模達 ${_fmt_num(fis.get('debt_t'), '.2f', ' 兆')}、平均利率 {_fmt_num(fis.get('avg_rate'), '.2f', '%')}，龐大發債需求會讓長債殖利率易漲難跌；同時觀察 {rut_s} 能否跟上大型股，藉此判斷美股是全面轉強還是僅靠權值撐盤。")
-
-    # 3. 戰爭地緣風險與操作策略
-    geo_paras: list[str] = []
+    # 3. 避險與操作（1 句定調）
     war_regs = list(dict.fromkeys(w["tag"] for w in data["news"]["war"]))[:3]
-    vix_p = vix["price"] if vix else None
-    gold_1d, oil_p = (gold["pct_1d"] if gold else None), (oil["price"] if oil else None)
-    geo_tone = []
-    if vix_p is not None:
-        geo_tone.append(f"恐慌指數 VIX 報 {vix_p:.1f}（{'仍處 20 以上警戒區，市場神經緊繃' if vix_p >= 20 else '落在 20 以下相對平穩'}）")
-    if gold_1d is not None and abs(gold_1d) >= 1.2:
-        geo_tone.append(f"黃金單日 {_fmt_pct(gold_1d)}（{'避險資金積極進場' if gold_1d > 0 else '避險買盤短線降溫'}）")
-    if oil_p is not None:
-        geo_tone.append(f"WTI 原油 {oil_p:.1f} 美元（{'若因中東戰事衝破 90 美元將引爆二次通膨憂慮' if oil_p >= 80 else '暫未引爆能源通膨危機'}）")
-    reg_str = f"國際地緣焦點集中在「{'、'.join(war_regs)}」。" if war_regs else "近期國際戰事暫無重大突發升級。"
-    geo_paras.append(reg_str + (f"避險指標顯示：{'；'.join(geo_tone)}。" if geo_tone else ""))
-
+    risk_bits = [x for x in [
+        f"地緣{'/'.join(war_regs)}" if war_regs else "",
+        f"VIX {vix['price']:.1f}" if vix and vix.get("price") else "",
+        f"金 {_fmt_pct(gold['pct_1d'])}" if gold else "",
+        f"油 ${oil['price']:.0f}" if oil and oil.get("price") else "",
+    ] if x]
     if s["risk"] >= 5:
-        m20_s = f"{twii['ma20']:,.0f} 點" if (twii and twii.get("ma20")) else "月線"
-        geo_paras.append(
-            f"🎯 操作定調（{s['level']}）：現階段建議降低槓桿、多留現金，反彈接近月線（{m20_s}）壓力區不追高；真正轉樂觀需同時看到「台股帶量站回月線 ＋ VIX 跌破 20 ＋ 美債 10Y 回落」，在此之前以分批低接績優權值股、嚴設停損為主。"
-        )
+        m20_s = f"{twii['ma20']:,.0f}" if (twii and twii.get("ma20")) else "月線"
+        act = f"降槓桿留現金、反彈月線({m20_s})不追高，待「站回月線＋VIX<20＋美債回落」再轉積極"
     elif s["risk"] >= 3:
-        geo_paras.append(f"🎯 操作定調（{s['level']}）：多空訊號拉鋸，建議維持 5～6 成中性水位、選股不追高，緊盯季線支撐與外資期貨空單是否回補。")
+        act = "維持 5～6 成中性持股、選股不追高，盯緊季線支撐與外資空單"
     else:
-        geo_paras.append(f"🎯 操作定調（{s['level']}）：均線與風險結構配合良好，可順勢偏多持有並以月線作為移動停利參考。")
+        act = "均線與風險健康，順勢偏多持有並以月線設移動停利"
 
-    # 4. 近一週將公布的重要經濟數據前瞻
-    cal_lines: list[str] = []
-    cal_items = data.get("econ_calendar", [])
-    top_cal = [e for e in cal_items if e.get("tier", 0) >= 3][:7] or cal_items[:7]
-    for ev in top_cal:
-        vals = "｜".join(x for x in [
-            f"預期 {ev['forecast']}" if ev.get("forecast") and ev["forecast"] != "—" else "",
-            f"前值 {ev['previous']}" if ev.get("previous") and ev["previous"] != "—" else "",
-        ] if x)
-        val_txt = f"（{vals}）" if vals else ""
-        cal_lines.append(f"▸ {ev['date_lbl']} {ev['country_lbl']} {ev['title']}{val_txt}")
-    if cal_lines:
-        titles_joined = " ".join(e["title"] for e in top_cal)
-        focus_tips = []
-        if "非農" in titles_joined or "失業率" in titles_joined:
-            focus_tips.append("非農與失業率將直接牽動美債殖利率與聯準會降息預期")
-        if "CPI" in titles_joined or "PCE" in titles_joined or "PPI" in titles_joined:
-            focus_tips.append("通膨數據若高於預期恐再壓抑科技股估值")
-        if "利率決策" in titles_joined:
-            focus_tips.append("央行利率會議與會後聲明為本週最大波動來源")
-        if "PMI" in titles_joined:
-            focus_tips.append("製造業／服務業 PMI 關注是否穩守 50 榮枯線之上")
-        if "出口" in titles_joined or "外銷訂單" in titles_joined:
-            focus_tips.append("台灣出口與外銷訂單可驗證 AI 拉貨動能是否續強")
-        if focus_tips:
-            cal_lines.append(f"📌 觀察重點：{'；'.join(focus_tips[:2])}。")
-
-    def fmt_block(paras: list[str]) -> str:
-        return "\n".join(p if p.startswith(("📌", "🎯")) else f"▸ {p}" for p in paras if p)
-
-    sections = [
-        f"🎙️【今日盤勢與經濟局勢解說｜{session_tag}】{data['date_str']}",
+    return "\n".join([
+        f"🎙️【今日盤勢速讀｜{session_tag}】{data['date_str']}",
         "",
-        "📊 股票盤面解讀",
-        fmt_block(stock_paras),
+        f"📊 盤面：{'；'.join(stock_bits)}。",
+        f"🧭 經濟：{'；'.join(macro_bits)}。",
+        f"🎯 操作（{s['level']}）：{'｜'.join(risk_bits)}。{act}。",
         "",
-        "🧭 經濟局勢解說",
-        fmt_block(macro_paras),
-    ]
-    if cal_lines:
-        sections.extend(["", "📅 近 7 日重要經濟數據預告（台灣時間）", "\n".join(cal_lines)])
-    sections.extend([
-        "",
-        "🌍 地緣風險與操作建議",
-        fmt_block(geo_paras),
+        "👇 下方依序為 3 張戰情圖（含近 7 日經濟數據圖）與新聞互動卡",
     ])
-    return "\n".join(sections)
 
 
 # ===========================================================================
@@ -1122,8 +1018,8 @@ def generate_us_daily_focus_chart(plt: Any, data: dict[str, Any], out_path: Path
     bh, beah, fis = usm.get("bls_hist", {}), usm.get("bea_hist", {}), usm.get("fiscal", {})
     bls, bea, tr = usm.get("bls", {}), usm.get("bea", {}), usm.get("treasury", {})
 
-    fig, axes = plt.subplots(2, 2, figsize=(13, 8.2), dpi=130, facecolor=BG)
-    fig.suptitle(f"美國深度經濟雷達｜{data['theme_title']} ({data['date_str']})", color=TXT, fontsize=15.5, fontweight="bold", y=0.97)
+    fig, axes = plt.subplots(3, 2, figsize=(13.2, 11.4), dpi=130, facecolor=BG, gridspec_kw={"height_ratios": [1.0, 1.0, 1.18]})
+    fig.suptitle(f"美國深度經濟專題 ＋ 近 7 日重要經濟數據預告圖｜{data['date_str']}", color=TXT, fontsize=15.5, fontweight="bold", y=0.98)
     _style_axes(axes)
 
     def draw_kpi_grid(ax: Any, title: str, cards: list[tuple[str, str, str, str]]) -> None:
@@ -1378,7 +1274,84 @@ def generate_us_daily_focus_chart(plt: Any, data: dict[str, Any], out_path: Path
             ("10Y 美債 / 美元指數", f"{tr.get('y10', '—')}%", f"DXY {dxy['price']:.1f}" if dxy else "", BLUE),
         ])
 
-    plt.tight_layout(rect=[0.01, 0.02, 0.99, 0.93])
+    # Row 2：近 7 日台美重要經濟數據視覺化日曆（左：公布時程卡｜右：市場預期 vs 前值變動圖）
+    cal_items = data.get("econ_calendar", [])[:9]
+    ax_tl = axes[2, 0]
+    ax_tl.grid(False)
+    ax_tl.set_xticks([])
+    ax_tl.set_yticks([])
+    for sp in ax_tl.spines.values():
+        sp.set_visible(False)
+    ax_tl.set_xlim(0, 1)
+    ax_tl.set_ylim(0, 1)
+    ax_tl.set_title("近 7 日台美重要經濟數據公布時程（台灣時間）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+    if cal_items:
+        n_rows = len(cal_items)
+        row_h = min(0.102, 0.92 / max(n_rows, 1))
+        gap = (0.95 - row_h * n_rows) / max(n_rows - 1, 1) if n_rows > 1 else 0.0
+        for i, ev in enumerate(cal_items):
+            y0 = 0.965 - (i + 1) * row_h - i * gap
+            yc = y0 + row_h * 0.5
+            badge_col = RED if (ev["country"] == "US" and ev["tier"] >= 3) else (BLUE if ev["country"] == "TW" else ORANGE)
+            ax_tl.add_patch(FancyBboxPatch((0.01, y0), 0.98, row_h * 0.88, boxstyle="round,pad=0.003,rounding_size=0.016", facecolor="#1e293b", edgecolor="#334155", linewidth=0.8))
+            ax_tl.add_patch(FancyBboxPatch((0.01, y0), 0.012, row_h * 0.88, boxstyle="round,pad=0.0,rounding_size=0.006", facecolor=badge_col, edgecolor="none"))
+            ax_tl.add_patch(FancyBboxPatch((0.032, y0 + row_h * 0.13), 0.13, row_h * 0.62, boxstyle="round,pad=0.003,rounding_size=0.011", facecolor=badge_col, edgecolor="none"))
+            ax_tl.text(0.097, yc - 0.004, f"{ev.get('short_cc', ev['country'])}・{ev['tier_lbl']}", ha="center", va="center", color="#ffffff", fontsize=7.6, fontweight="bold")
+            ax_tl.text(0.178, yc - 0.004, ev["date_lbl"], ha="left", va="center", color="#cbd5e1", fontsize=8.1, fontweight="bold")
+            t_show = ev["title"][:12] + ("…" if len(ev["title"]) > 12 else "")
+            ax_tl.text(0.422, yc - 0.004, t_show, ha="left", va="center", color=TXT, fontsize=8.6, fontweight="bold")
+            val_parts = []
+            if ev.get("forecast") and ev["forecast"] != "—":
+                val_parts.append(f"預 {ev['forecast']}")
+            if ev.get("previous") and ev["previous"] != "—":
+                val_parts.append(f"前 {ev['previous']}")
+            val_s = " / ".join(val_parts) if val_parts else "待公布"
+            ax_tl.text(0.976, yc - 0.004, val_s, ha="right", va="center", color=GOLD if val_parts else MUTED, fontsize=8.0, fontweight="bold")
+    else:
+        ax_tl.text(0.5, 0.5, "未來 7 日暫無排定重大經濟數據公布", ha="center", va="center", color=MUTED, fontsize=11)
+
+    ax_cmp = axes[2, 1]
+    cmp_items = []
+    for ev in cal_items:
+        fn, pn = ev.get("forecast_num"), ev.get("previous_num")
+        if fn is not None and pn is not None and abs(pn) > 1e-6:
+            dp = (fn - pn) / abs(pn) * 100.0
+            cmp_items.append((ev, dp))
+    if cmp_items:
+        cmp_items = cmp_items[:8]
+        ypos = list(range(len(cmp_items)))
+        lbls = [f"{ev['date_lbl'][:5]} {ev['title'].replace(' ', '')[:10]}" for ev, _ in cmp_items]
+        raw_d = [dp for _, dp in cmp_items]
+        # Nonlinear signed bar length so both -45% and -0.9% remain visually clear while labels show exact values
+        plot_v = [(1.0 if d >= 0 else -1.0) * (min(abs(d), 60.0) ** 0.65) if abs(d) > 0.05 else 0.0 for d in raw_d]
+        cols = [RED if d > 0.05 else (GREEN if d < -0.05 else MUTED) for d in raw_d]
+        ax_cmp.barh(ypos, plot_v, color=cols, height=0.56, alpha=0.9)
+        ax_cmp.axvline(0, color=MUTED, linewidth=1.1, linestyle="--")
+        ax_cmp.set_yticks(ypos)
+        ax_cmp.set_yticklabels(lbls, color=TXT, fontsize=8.8, fontweight="bold")
+        ax_cmp.invert_yaxis()
+        lim = max([abs(v) for v in plot_v] + [3.0]) * 2.15
+        ax_cmp.set_xlim(-lim, lim)
+        ax_cmp.set_xticks([-lim * 0.62, 0, lim * 0.62])
+        ax_cmp.set_xticklabels(["← 預期較前值回落", "持平", "預期較前值走高 →"], color=MUTED, fontsize=8.5)
+        for y, pv, d, (ev, _) in zip(ypos, plot_v, raw_d, cmp_items):
+            d_txt = "持平" if abs(d) < 0.05 else f"{d:+.1f}%"
+            note = f"{ev['previous']}→{ev['forecast']} ({d_txt})"
+            if pv >= 0:
+                ax_cmp.text(pv + lim * 0.04, y, note, va="center", ha="left", color=TXT, fontsize=8.2, fontweight="bold")
+            else:
+                ax_cmp.text(pv - lim * 0.04, y, note, va="center", ha="right", color=TXT, fontsize=8.2, fontweight="bold")
+        ax_cmp.set_title("市場預期 vs 前值變動圖（紅升溫・綠降溫）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+    else:
+        ax_cmp.grid(False)
+        ax_cmp.set_xticks([])
+        ax_cmp.set_yticks([])
+        for sp in ax_cmp.spines.values():
+            sp.set_visible(False)
+        ax_cmp.text(0.5, 0.5, "本週數據暫無市場預期值可對比", ha="center", va="center", color=MUTED, fontsize=10.5)
+        ax_cmp.set_title("市場預期 vs 前值變動圖", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+
+    plt.tight_layout(rect=[0.01, 0.015, 0.99, 0.955])
     fig.savefig(out_path, facecolor=BG)
     plt.close(fig)
 
@@ -1865,7 +1838,9 @@ def main() -> None:
         if args.image_base_url and is_daily_carousel:
             base, ts = args.image_base_url.rstrip("/"), int(time.time())
             img_msgs = [{"type": "image", "originalContentUrl": f"{base}/{fn}?v={ts}", "previewImageUrl": f"{base}/{fn}?v={ts}"} for fn in chart_files]
-            msgs = (img_msgs + [m for m in msgs if m.get("type") != "image"])[:5]
+            text_msgs = [m for m in msgs if m.get("type") == "text"]
+            flex_msgs = [m for m in msgs if m.get("type") == "flex"]
+            msgs = (text_msgs + img_msgs + flex_msgs)[:5]
         if not push_line_messages(msgs):
             raise SystemExit(1)
         return
@@ -1891,14 +1866,17 @@ def main() -> None:
 
     generate_charts(data, Path(args.charts_dir))
     commentary_msg = {"type": "text", "text": build_narrative_commentary(data)}
-    msgs = [build_flex_carousel(data), commentary_msg]
+    flex_msg = build_flex_carousel(data)
     if args.image_base_url:
         base, ts = args.image_base_url.rstrip("/"), data["ts"]
-        msgs = [{"type": "image", "originalContentUrl": f"{base}/{fn}?v={ts}", "previewImageUrl": f"{base}/{fn}?v={ts}"} for fn in chart_files] + msgs
+        img_msgs = [{"type": "image", "originalContentUrl": f"{base}/{fn}?v={ts}", "previewImageUrl": f"{base}/{fn}?v={ts}"} for fn in chart_files]
+        msgs = [commentary_msg, *img_msgs, flex_msg]
+    else:
+        msgs = [commentary_msg, flex_msg]
 
     if args.generate_only:
         Path(args.payload_file).write_text(json.dumps(msgs, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[OK] 已生成 3 張圖表 ＋ 4 頁互動卡片（含近 7 日經濟日曆）＋ 白話盤勢解說（專題：{data['theme_key']}）")
+        print(f"[OK] 已生成：精簡文字速讀 → 3 張圖表（含近 7 日經濟數據圖）→ 互動新聞卡（專題：{data['theme_key']}）")
         return
     if not push_line_messages(msgs):
         raise SystemExit(1)
