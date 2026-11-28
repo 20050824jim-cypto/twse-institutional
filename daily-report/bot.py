@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-視覺化圖表＋每日輪替美國經濟專題＋LINE 互動卡片＋白話盤勢經濟解說 v5（單檔版）
-每次發送（共 5 個 LINE 物件，只扣 1 則免費額度）：
+視覺化圖表＋每日輪替美國專題＋近 7 日經濟日曆＋白話盤勢解說＋24H 突發即時快訊 v6（單檔版）
+每次例行推播（共 5 個 LINE 物件，只扣 1 則免費額度）：
   1. market_trend.png   ：台美大盤走勢＋月季線＋VIX油金戰爭避險＋台股法人籌碼
   2. macro_radar.png    ：台灣經濟數據照舊（景氣五色燈號、PMI/領先÷落後）＋美債2Y/10Y＋台美核心KPI
   3. us_daily_focus.png ：每日輪替「美國深度經濟專題圖」（週一通膨 / 週二就業 / 週三美債曲線 / 週四GDP消費 / 週五國債廣度）
-  4. LINE Flex 3張互動卡片：今日情勢總評 ＋ 6 則多元財經 ＋ 5 則戰爭與地緣政治快訊
-  5. 🎙️ 今日盤勢與經濟局勢白話解說：針對大盤技術位階、籌碼、台美經濟、戰爭風險與操作策略的完整文字闡述
+  4. LINE Flex 4張互動卡片：今日情勢總評 ＋ 6 則多元財經 ＋ 5 則戰爭與地緣政治 ＋ 📅 近 7 日台美重要經濟數據公布日曆
+  5. 🎙️ 今日盤勢與經濟局勢白話解說：盤面技術與籌碼、台美經濟、近一週數據前瞻、戰爭風險與操作策略
+每 30 分鐘全天候（24/7）突發巡邏（--mode alert）：
+  - 偵測即時戰爭爆發、重大央行／關稅／金融災變新聞與即時行情劇烈異動，內建 alert_state.json 防重複洗版；平常完全靜音。
 """
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ import csv
 import io
 import json
 import os
+import re
 import ssl
 import threading
 import time
@@ -30,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 TZ_TW = timezone(timedelta(hours=8))
+TW_WEEKDAYS = ("一", "二", "三", "四", "五", "六", "日")
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
@@ -52,8 +56,94 @@ WAR_REGIONS = [
     ("戰事/地緣", "#dc2626", ["戰爭", "開戰", "空襲", "轟炸", "砲擊", "停火", "軍事", "衝突", "核武"]),
 ]
 
-BREAKING_ALERT_KEYWORDS = ["開戰", "空襲", "飛彈", "導彈", "轟炸", "核武", "荷姆茲", "封鎖台海", "緊急升息", "緊急降息", "熔斷", "全面關稅", "對等關稅"]
-NOISE_KEYWORDS = ["抽獎", "促銷", "優惠", "開箱", "星座", "美食", "旅遊", "頭獎", "今彩", "樂透", "威力彩", "大樂透", "杜金龍", "這幾檔", "飆股", "汽柴油", "市長", "議員", "縣長", "罷免"]
+BREAKING_CATEGORIES = [
+    ("🚨 突發戰事", "#dc2626", [
+        "開戰", "宣戰", "空襲", "彈道飛彈", "飛彈襲擊", "發射飛彈", "飛彈攻擊", "飛彈", "導彈",
+        "轟炸", "開火", "奇襲", "突襲", "斬首", "封鎖海峽", "封鎖台海", "荷姆茲", "紅海襲擊",
+        "擊沉", "擊落", "停火破裂", "達成停火", "停火協議", "核武", "核威脅", "全面入侵",
+        "武力犯台", "襲擊油輪", "動員令", "宣布戒嚴", "戒嚴",
+    ]),
+    ("📢 央行・重大政策", "#7c3aed", [
+        "緊急升息", "緊急降息", "意外升息", "意外降息", "全面關稅", "對等關稅", "報復性關稅",
+        "晶片禁令", "半導體禁令", "全面禁運", "主權違約", "政府關門",
+    ]),
+    ("⚡ 金融・重大急變", "#ea580c", [
+        "觸發熔斷", "熔斷", "閃崩", "銀行倒閉", "擠兌", "聲請破產", "規模6", "規模7", "強震停工", "台積電停機",
+    ]),
+]
+
+NOISE_KEYWORDS = [
+    "抽獎", "促銷", "優惠", "開箱", "星座", "美食", "旅遊", "頭獎", "今彩", "樂透", "威力彩", "大樂透",
+    "杜金龍", "這幾檔", "飆股", "汽柴油", "市長", "議員", "縣長", "罷免", "分析師", "投顧", "陳嘉偉",
+    "一文看懂", "懶人包", "專欄", "觀點", "揭密", "內幕", "竟是", "歷史回顧", "Podcast", "週報",
+]
+
+ECON_TITLE_RULES: list[tuple[str, str]] = [
+    ("non farm payrolls", "非農就業人數"),
+    ("nonfarm payrolls", "非農就業人數"),
+    ("unemployment rate", "失業率"),
+    ("adp employment", "ADP 小非農就業"),
+    ("initial jobless claims", "初領失業金人數"),
+    ("jolts job openings", "JOLTS 職缺數"),
+    ("average hourly earnings yoy", "平均時薪年增"),
+    ("average hourly earnings mom", "平均時薪月增"),
+    ("core pce price index yoy", "核心 PCE 物價年增"),
+    ("core pce price index mom", "核心 PCE 物價月增"),
+    ("pce price index yoy", "PCE 物價年增"),
+    ("pce price index mom", "PCE 物價月增"),
+    ("core inflation rate yoy", "核心 CPI 年增"),
+    ("core inflation rate mom", "核心 CPI 月增"),
+    ("inflation rate yoy", "CPI 消費者物價年增"),
+    ("inflation rate mom", "CPI 消費者物價月增"),
+    ("producer prices index yoy", "PPI 生產者物價年增"),
+    ("ppi yoy", "PPI 生產者物價年增"),
+    ("ppi mom", "PPI 生產者物價月增"),
+    ("core ppi", "核心 PPI 生產者物價"),
+    ("ism manufacturing pmi", "ISM 製造業 PMI"),
+    ("ism services pmi", "ISM 服務業 PMI"),
+    ("s&p global manufacturing pmi", "S&P 製造業 PMI"),
+    ("s&p global services pmi", "S&P 服務業 PMI"),
+    ("nbs manufacturing pmi", "中國官方製造業 PMI"),
+    ("chicago pmi", "芝加哥 PMI"),
+    ("michigan consumer sentiment", "密西根消費者信心"),
+    ("cb consumer confidence", "諮商會消費者信心"),
+    ("consumer confidence", "消費者信心指數"),
+    ("retail sales mom", "零售銷售月增"),
+    ("gdp growth rate qoq", "實質 GDP 季增年率"),
+    ("prelim gdp", "實質 GDP 修正值"),
+    ("durable goods orders", "耐久財訂單月增"),
+    ("personal spending", "個人消費支出月增"),
+    ("personal income", "個人所得月增"),
+    ("fomc minutes", "FOMC 會議紀要"),
+    ("interest rate", "央行利率決策"),
+    ("fed chair", "聯準會主席談話"),
+    ("existing home sales", "成屋銷售"),
+    ("new home sales", "新屋銷售"),
+    ("housing starts", "新屋開工"),
+    ("building permits", "建築許可"),
+    ("eia crude oil stocks", "EIA 原油庫存變動"),
+    ("exports yoy", "海關出口年增"),
+    ("imports yoy", "海關進口年增"),
+    ("export orders yoy", "外銷訂單年增"),
+    ("balance of trade", "貿易順差"),
+    ("industrial production yoy", "工業生產年增"),
+    ("foreign exchange reserves", "外匯存底"),
+    ("m2 money supply yoy", "M2 貨幣供給年增"),
+]
+
+US_PROMOTED_MED_KEYWORDS = (
+    "adp employment", "initial jobless claims", "average hourly earnings yoy",
+    "eia crude oil stocks", "cb consumer confidence", "core pce", "fomc",
+    "fed chair", "retail sales", "durable goods", "cpi", "ppi", "gdp",
+    "ism manufacturing pmi", "ism services pmi",
+)
+
+TW_MAJOR_KEYWORDS = (
+    "pmi", "inflation rate yoy", "core inflation rate yoy", "producer prices",
+    "exports yoy", "export orders", "balance of trade", "industrial production",
+    "interest rate", "unemployment rate", "gdp",
+)
+TW_KEY_KEYWORDS = ("foreign exchange reserves", "m2 money supply")
 
 WEEKDAY_THEMES = {
     0: ("inflation", "週一專題｜美國通膨全景（CPI・核心CPI・PPI・PCE・薪資）"),
@@ -415,19 +505,51 @@ def fetch_us_macro() -> dict[str, Any]:
     return result
 
 
-def fetch_diversified_news() -> dict[str, Any]:
+def _norm_title(title: str) -> str:
+    t = re.sub(r"\s*[-–|｜]\s*[^-–|｜]{2,20}$", "", title.strip())
+    return re.sub(r"[^\w\u4e00-\u9fff]+", "", t.lower())
+
+
+def _is_similar_title(t1: str, t2: str) -> bool:
+    n1, n2 = _norm_title(t1), _norm_title(t2)
+    if not n1 or not n2:
+        return False
+    if n1[:10] == n2[:10]:
+        return True
+    if len(n1) < 4 or len(n2) < 4:
+        return n1 == n2
+    g1 = {n1[i:i + 2] for i in range(len(n1) - 1)}
+    g2 = {n2[i:i + 2] for i in range(len(n2) - 1)}
+    return len(g1 & g2) / max(1, min(len(g1), len(g2))) >= 0.55
+
+
+def _match_breaking(title: str) -> tuple[str, str] | None:
+    for cat_lbl, col, kws in BREAKING_CATEGORIES:
+        if any(k in title for k in kws):
+            return (cat_lbl, col)
+    return None
+
+
+def fetch_diversified_news(alert_only: bool = False) -> dict[str, Any]:
     fin_buckets: dict[str, list[dict[str, Any]]] = {"總經/央行": [], "美股/科技": [], "台股焦點": [], "匯率/債市": [], "原物料/產業": []}
     war_items: list[dict[str, Any]] = []
+    breaking_candidates: list[dict[str, Any]] = []
     now_ts = int(datetime.now(tz=TZ_TW).timestamp())
 
     clean = lambda t: bool(t) and not any(b in t for b in NOISE_KEYWORDS)
+
     def war_match(title: str) -> tuple[str, str, int] | None:
         for reg, col, kws in WAR_REGIONS:
             if hits := sum(1 for k in kws if k in title):
                 return (reg, col, hits)
         return None
 
-    for cat, bucket, color in [("wd_macro", "總經/央行", "#0284c7"), ("us_stock", "美股/科技", "#7c3aed"), ("tw_stock", "台股焦點", "#dc2626"), ("forex", "匯率/債市", "#0d9488"), ("future", "原物料/產業", "#d97706")]:
+    cnyes_cats = (
+        [("headline", "總經/央行", "#0284c7"), ("wd_macro", "總經/央行", "#0284c7"), ("us_stock", "美股/科技", "#7c3aed")]
+        if alert_only else
+        [("headline", "總經/央行", "#0284c7"), ("wd_macro", "總經/央行", "#0284c7"), ("us_stock", "美股/科技", "#7c3aed"), ("tw_stock", "台股焦點", "#dc2626"), ("forex", "匯率/債市", "#0d9488"), ("future", "原物料/產業", "#d97706")]
+    )
+    for cat, bucket, color in cnyes_cats:
         try:
             d = json.loads(_http_get(f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}?limit=12", timeout=8).decode("utf-8"))
             for it in d.get("items", {}).get("data", []):
@@ -437,18 +559,32 @@ def fetch_diversified_news() -> dict[str, Any]:
                 if not nid or not clean(title) or (ts and ts < now_ts - 72 * 3600):
                     continue
                 url = f"https://news.cnyes.com/news/id/{nid}"
-                if wm := war_match(title):
-                    war_items.append({"tag": wm[0], "color": wm[1], "title": title, "url": url, "ts": ts, "score": wm[2] + 2, "breaking": any(bk in title for bk in BREAKING_ALERT_KEYWORDS)})
-                fin_buckets[bucket].append({"tag": bucket, "color": color, "title": title, "url": url, "ts": ts})
+                brk = _match_breaking(title)
+                if brk and ts >= now_ts - 3 * 3600:
+                    breaking_candidates.append({"tag": brk[0], "color": brk[1], "title": title, "url": url, "ts": ts, "src": "鉅亨網"})
+                if not alert_only:
+                    if wm := war_match(title):
+                        war_items.append({"tag": wm[0], "color": wm[1], "title": title, "url": url, "ts": ts, "score": wm[2] + 2})
+                    if cat != "headline":
+                        fin_buckets[bucket].append({"tag": bucket, "color": color, "title": title, "url": url, "ts": ts})
         except Exception:
             pass
 
-    for url_rss, is_fin in [("https://feeds.feedburner.com/rsscna/intworld", False), ("https://feeds.feedburner.com/rsscna/mainland", False), ("https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", False), ("https://feeds.feedburner.com/rsscna/finance", True)]:
+    rss_feeds = [
+        ("https://feeds.feedburner.com/rsscna/intworld", False, "中央社", False),
+        ("https://feeds.feedburner.com/rsscna/mainland", False, "中央社", False),
+        ("https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", False, "BBC中文", False),
+        ("https://feeds.feedburner.com/rsscna/finance", True, "中央社", False),
+        ("https://news.google.com/rss/headlines/section/topic/WORLD?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", False, "國際快訊", True),
+        ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", False, "財經快訊", True),
+    ]
+    for url_rss, is_fin, src_lbl, is_gnews in rss_feeds:
         try:
             root = ET.fromstring(_http_get(url_rss, timeout=8))
-            for it in root.findall(".//item")[:25]:
-                title, link = (it.findtext("title") or "").strip(), (it.findtext("link") or "").strip()
-                if not link.startswith("http") or not clean(title):
+            for it in root.findall(".//item")[:30]:
+                raw_title, link = (it.findtext("title") or "").strip(), (it.findtext("link") or "").strip()
+                title = re.sub(r"\s*[-–|｜]\s*[^-–|｜]{2,20}$", "", raw_title).strip() if is_gnews else raw_title
+                if not link.startswith("http") or not clean(raw_title) or not clean(title):
                     continue
                 ts = 0
                 if pd := (it.findtext("pubDate") or ""):
@@ -458,19 +594,35 @@ def fetch_diversified_news() -> dict[str, Any]:
                         pass
                 if ts and ts < now_ts - 72 * 3600:
                     continue
-                if wm := war_match(title):
-                    war_items.append({"tag": wm[0], "color": wm[1], "title": title, "url": link, "ts": ts, "score": wm[2] + 4, "breaking": any(bk in title for bk in BREAKING_ALERT_KEYWORDS)})
-                elif is_fin:
-                    fin_buckets["總經/央行"].append({"tag": "財經政策", "color": "#0284c7", "title": title, "url": link, "ts": ts})
+                brk = _match_breaking(title)
+                if brk and ts and ts >= now_ts - 3 * 3600:
+                    breaking_candidates.append({"tag": brk[0], "color": brk[1], "title": title, "url": link, "ts": ts, "src": src_lbl})
+                if not alert_only:
+                    if (wm := war_match(title)) and not is_gnews:
+                        war_items.append({"tag": wm[0], "color": wm[1], "title": title, "url": link, "ts": ts, "score": wm[2] + 4})
+                    elif is_fin:
+                        fin_buckets["總經/央行"].append({"tag": "財經政策", "color": "#0284c7", "title": title, "url": link, "ts": ts})
         except Exception:
             pass
 
-    finance_picked, seen_f = [], set()
+    # Deduplicate breaking candidates by recency + title similarity
+    breaking_candidates.sort(key=lambda x: x["ts"], reverse=True)
+    breaking_dedup: list[dict[str, Any]] = []
+    for item in breaking_candidates:
+        if not any(_is_similar_title(item["title"], prev["title"]) for prev in breaking_dedup):
+            breaking_dedup.append(item)
+        if len(breaking_dedup) >= 5:
+            break
+
+    if alert_only:
+        return {"finance": [], "war": [], "breaking_instant": breaking_dedup}
+
+    finance_picked, seen_f = [], []
     for _ in range(3):
         for bucket in ["總經/央行", "美股/科技", "台股焦點", "匯率/債市", "原物料/產業"]:
             for item in fin_buckets[bucket]:
-                if item["title"][:12] not in seen_f:
-                    seen_f.add(item["title"][:12])
+                if not any(_is_similar_title(item["title"], s) for s in seen_f):
+                    seen_f.append(item["title"])
                     finance_picked.append(item)
                     break
             if len(finance_picked) >= 6:
@@ -479,11 +631,10 @@ def fetch_diversified_news() -> dict[str, Any]:
             break
 
     war_items.sort(key=lambda x: (x["score"], x["ts"]), reverse=True)
-    war_picked, seen_w, seen_reg = [], set(), set()
+    war_picked, seen_w, seen_reg = [], [], set()
     for item in war_items:
-        key = item["title"][:12]
-        if key not in seen_w and (item["tag"] not in seen_reg or len(war_picked) >= 3):
-            seen_w.add(key)
+        if not any(_is_similar_title(item["title"], s) for s in seen_w) and (item["tag"] not in seen_reg or len(war_picked) >= 3):
+            seen_w.append(item["title"])
             seen_reg.add(item["tag"])
             war_picked.append(item)
             if len(war_picked) >= 5:
@@ -491,11 +642,132 @@ def fetch_diversified_news() -> dict[str, Any]:
     for item in war_items:
         if len(war_picked) >= 5:
             break
-        if item["title"][:12] not in seen_w:
-            seen_w.add(item["title"][:12])
+        if not any(_is_similar_title(item["title"], s) for s in seen_w):
+            seen_w.append(item["title"])
             war_picked.append(item)
 
-    return {"finance": finance_picked[:6], "war": war_picked[:5], "breaking_4h": [x for x in war_items if x["breaking"] and x["ts"] >= now_ts - 4 * 3600][:3]}
+    return {"finance": finance_picked[:6], "war": war_picked[:5], "breaking_instant": breaking_dedup}
+
+
+def _translate_econ_title(country: str, title: str) -> str:
+    low = title.lower()
+    if "interest rate" in low:
+        return {"US": "聯準會 FOMC 利率決策", "TW": "台灣央行利率決策", "EU": "歐洲央行利率決策", "JP": "日本央行利率決策", "CN": "中國人行 LPR 利率"}.get(country, "央行利率決策")
+    for pat, zh in ECON_TITLE_RULES:
+        if pat in low:
+            suffix = "（初值）" if "prel" in low or "flash" in low else ("（終值）" if "final" in low else "")
+            return f"{zh}{suffix}"
+    return title
+
+
+def _fmt_econ_val(val: Any, unit: str | None, scale: str | None) -> str:
+    if val is None or val == "":
+        return "—"
+    if isinstance(val, str):
+        return val
+    num_s = f"{round(float(val), 2):g}"
+    sc = scale or ""
+    u = unit or ""
+    if u == "%":
+        return f"{num_s}%"
+    if u == "$":
+        return f"${num_s}{sc}"
+    return f"{num_s}{sc}{u}"
+
+
+def fetch_upcoming_econ_calendar(days: int = 7) -> list[dict[str, Any]]:
+    now = datetime.now(tz=TZ_TW)
+    start_utc = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    end_utc = (now + timedelta(days=days)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    flag_map = {"US": ("🇺🇸 美國", "#dc2626"), "TW": ("🇹🇼 台灣", "#0284c7"), "EU": ("🇪🇺 歐元區", "#4f46e5"), "JP": ("🇯🇵 日本", "#0d9488"), "CN": ("🇨🇳 中國", "#b45309")}
+    events: list[dict[str, Any]] = []
+
+    try:
+        url = f"https://economic-calendar.tradingview.com/events?from={start_utc}&to={end_utc}&countries=US,TW,EU,JP,CN"
+        req = urllib.request.Request(url, headers={**HEADERS, "Origin": "https://www.tradingview.com", "Referer": "https://www.tradingview.com/"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw_items = json.loads(resp.read().decode("utf-8")).get("result", [])
+        seen_keys: set[tuple[str, str, str]] = set()
+        for it in raw_items:
+            cc = it.get("country", "")
+            raw_t = (it.get("title") or "").strip()
+            low = raw_t.lower()
+            imp = it.get("importance")
+            imp = -1 if imp is None else int(imp)
+
+            tier = 0
+            if cc == "US":
+                if imp >= 1:
+                    tier = 3
+                elif imp == 0 and any(k in low for k in US_PROMOTED_MED_KEYWORDS) and not any(b in low for b in ("auction", "usda", "mba", "ethanol", "gasoline", "baker hughes")):
+                    tier = 2
+            elif cc == "TW":
+                if any(k in low for k in TW_MAJOR_KEYWORDS) and "nsa" not in low:
+                    tier = 3
+                elif any(k in low for k in TW_KEY_KEYWORDS):
+                    tier = 2
+            elif cc in ("EU", "JP", "CN") and imp >= 1:
+                tier = 2
+
+            if tier == 0 or not it.get("date"):
+                continue
+            try:
+                dt_tw = datetime.fromisoformat(it["date"].replace("Z", "+00:00")).astimezone(TZ_TW)
+            except Exception:
+                continue
+            if dt_tw < now - timedelta(minutes=30):
+                continue
+
+            zh_title = _translate_econ_title(cc, raw_t)
+            dedup_key = (cc, dt_tw.strftime("%m/%d %H:%M"), zh_title)
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+
+            country_lbl, base_col = flag_map.get(cc, (cc, "#475569"))
+            events.append({
+                "ts": int(dt_tw.timestamp()),
+                "country": cc,
+                "country_lbl": country_lbl,
+                "color": base_col if tier >= 3 else "#d97706",
+                "tier": tier,
+                "tier_lbl": "重磅" if tier >= 3 else "關鍵",
+                "date_lbl": f"{dt_tw.strftime('%m/%d')}({TW_WEEKDAYS[dt_tw.weekday()]}) {dt_tw.strftime('%H:%M')}",
+                "title": zh_title,
+                "raw_title": raw_t,
+                "forecast": _fmt_econ_val(it.get("forecast"), it.get("unit"), it.get("scale")),
+                "previous": _fmt_econ_val(it.get("previous"), it.get("unit"), it.get("scale")),
+            })
+    except Exception:
+        pass
+
+    # Fallback: ForexFactory public JSON if TradingView returned nothing
+    if not events:
+        try:
+            ff = json.loads(_http_get("https://nfs.faireconomy.media/ff_calendar_thisweek.json", timeout=8).decode("utf-8"))
+            for it in ff:
+                if it.get("country") != "USD" or it.get("impact") not in ("High", "Medium"):
+                    continue
+                dt_tw = datetime.fromisoformat(it["date"]).astimezone(TZ_TW)
+                if dt_tw < now or dt_tw > now + timedelta(days=days):
+                    continue
+                tier = 3 if it["impact"] == "High" else 2
+                events.append({
+                    "ts": int(dt_tw.timestamp()), "country": "US", "country_lbl": "🇺🇸 美國",
+                    "color": "#dc2626" if tier >= 3 else "#d97706", "tier": tier,
+                    "tier_lbl": "重磅" if tier >= 3 else "關鍵",
+                    "date_lbl": f"{dt_tw.strftime('%m/%d')}({TW_WEEKDAYS[dt_tw.weekday()]}) {dt_tw.strftime('%H:%M')}",
+                    "title": _translate_econ_title("US", it.get("title", "")), "raw_title": it.get("title", ""),
+                    "forecast": it.get("forecast") or "—", "previous": it.get("previous") or "—",
+                })
+        except Exception:
+            pass
+
+    # Keep top 10 prioritized (US/TW tier 3 first, then tier 2), then sort chronologically
+    events.sort(key=lambda x: (-x["tier"], 0 if x["country"] in ("US", "TW") else 1, x["ts"]))
+    picked = events[:10]
+    picked.sort(key=lambda x: (x["ts"], -x["tier"]))
+    return picked
 
 
 def collect_all_data(mode: str = "all", theme_override: str = "auto") -> dict[str, Any]:
@@ -510,17 +782,38 @@ def collect_all_data(mode: str = "all", theme_override: str = "auto") -> dict[st
     }
     theme_key, theme_title = (theme_override, f"深度專題｜{theme_map[theme_override]}") if theme_override in theme_map else (default_key, default_title)
 
+    # Fast path for 24/7 breaking alert patrol (~3-5 seconds)
+    if mode == "alert":
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_mkt, f_nws = ex.submit(fetch_all_markets), ex.submit(fetch_diversified_news, True)
+            markets, news = f_mkt.result(15), f_nws.result(15)
+        return {
+            "ts": int(now.timestamp()), "generated_at": now.strftime("%Y-%m-%d %H:%M"), "date_str": now.strftime("%Y/%m/%d"),
+            "mode": mode, "theme_key": theme_key, "theme_title": theme_title,
+            "markets": markets, "twse": {"ok": False, "institutional": {}, "margin": {}, "turnover_bn": None},
+            "taifex": {"ok": False, "tx_oi": {}, "pcr": {}}, "tw_macro": {"ok": False}, "us_macro": {"ok": False},
+            "news": news, "econ_calendar": [],
+        }
+
     twse_box: dict[str, Any] = {"data": {"ok": False, "institutional": {}, "margin": {}, "turnover_bn": None}}
     t_twse = threading.Thread(target=lambda: twse_box.__setitem__("data", fetch_twse_chips()), daemon=True)
     t_twse.start()
-    with ThreadPoolExecutor(max_workers=5) as ex:
-        f_mkt, f_tai, f_twm, f_usm, f_nws = ex.submit(fetch_all_markets), ex.submit(fetch_taifex), ex.submit(fetch_taiwan_macro), ex.submit(fetch_us_macro), ex.submit(fetch_diversified_news)
-        markets, taifex, tw_macro, us_macro, news = f_mkt.result(20), f_tai.result(20), f_twm.result(20), f_usm.result(20), f_nws.result(20)
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        f_mkt = ex.submit(fetch_all_markets)
+        f_tai = ex.submit(fetch_taifex)
+        f_twm = ex.submit(fetch_taiwan_macro)
+        f_usm = ex.submit(fetch_us_macro)
+        f_nws = ex.submit(fetch_diversified_news, False)
+        f_cal = ex.submit(fetch_upcoming_econ_calendar, 7)
+        markets, taifex, tw_macro, us_macro, news, econ_cal = (
+            f_mkt.result(20), f_tai.result(20), f_twm.result(20), f_usm.result(20), f_nws.result(20), f_cal.result(15)
+        )
     t_twse.join(timeout=8)
     return {
         "ts": int(now.timestamp()), "generated_at": now.strftime("%Y-%m-%d %H:%M"), "date_str": now.strftime("%Y/%m/%d"),
         "mode": mode, "theme_key": theme_key, "theme_title": theme_title,
-        "markets": markets, "twse": twse_box["data"], "taifex": taifex, "tw_macro": tw_macro, "us_macro": us_macro, "news": news,
+        "markets": markets, "twse": twse_box["data"], "taifex": taifex, "tw_macro": tw_macro, "us_macro": us_macro,
+        "news": news, "econ_calendar": econ_cal,
     }
 
 
@@ -746,10 +1039,37 @@ def build_narrative_commentary(data: dict[str, Any]) -> str:
     else:
         geo_paras.append(f"🎯 操作定調（{s['level']}）：均線與風險結構配合良好，可順勢偏多持有並以月線作為移動停利參考。")
 
+    # 4. 近一週將公布的重要經濟數據前瞻
+    cal_lines: list[str] = []
+    cal_items = data.get("econ_calendar", [])
+    top_cal = [e for e in cal_items if e.get("tier", 0) >= 3][:7] or cal_items[:7]
+    for ev in top_cal:
+        vals = "｜".join(x for x in [
+            f"預期 {ev['forecast']}" if ev.get("forecast") and ev["forecast"] != "—" else "",
+            f"前值 {ev['previous']}" if ev.get("previous") and ev["previous"] != "—" else "",
+        ] if x)
+        val_txt = f"（{vals}）" if vals else ""
+        cal_lines.append(f"▸ {ev['date_lbl']} {ev['country_lbl']} {ev['title']}{val_txt}")
+    if cal_lines:
+        titles_joined = " ".join(e["title"] for e in top_cal)
+        focus_tips = []
+        if "非農" in titles_joined or "失業率" in titles_joined:
+            focus_tips.append("非農與失業率將直接牽動美債殖利率與聯準會降息預期")
+        if "CPI" in titles_joined or "PCE" in titles_joined or "PPI" in titles_joined:
+            focus_tips.append("通膨數據若高於預期恐再壓抑科技股估值")
+        if "利率決策" in titles_joined:
+            focus_tips.append("央行利率會議與會後聲明為本週最大波動來源")
+        if "PMI" in titles_joined:
+            focus_tips.append("製造業／服務業 PMI 關注是否穩守 50 榮枯線之上")
+        if "出口" in titles_joined or "外銷訂單" in titles_joined:
+            focus_tips.append("台灣出口與外銷訂單可驗證 AI 拉貨動能是否續強")
+        if focus_tips:
+            cal_lines.append(f"📌 觀察重點：{'；'.join(focus_tips[:2])}。")
+
     def fmt_block(paras: list[str]) -> str:
         return "\n".join(p if p.startswith(("📌", "🎯")) else f"▸ {p}" for p in paras if p)
 
-    return "\n".join([
+    sections = [
         f"🎙️【今日盤勢與經濟局勢解說｜{session_tag}】{data['date_str']}",
         "",
         "📊 股票盤面解讀",
@@ -757,10 +1077,15 @@ def build_narrative_commentary(data: dict[str, Any]) -> str:
         "",
         "🧭 經濟局勢解說",
         fmt_block(macro_paras),
+    ]
+    if cal_lines:
+        sections.extend(["", "📅 近 7 日重要經濟數據預告（台灣時間）", "\n".join(cal_lines)])
+    sections.extend([
         "",
         "🌍 地緣風險與操作建議",
         fmt_block(geo_paras),
     ])
+    return "\n".join(sections)
 
 
 # ===========================================================================
@@ -1333,31 +1658,166 @@ def build_flex_carousel(data: dict[str, Any]) -> dict[str, Any]:
         ]},
         "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": [_news_row(n) for n in data["news"]["war"]] or [{"type": "text", "text": "近期暫無重大新增戰事頭條", "size": "xs", "color": "#64748b"}]},
     }
+
+    def _econ_row(ev: dict[str, Any]) -> dict[str, Any]:
+        vals = " ｜ ".join(x for x in [
+            f"預期 {ev['forecast']}" if ev.get("forecast") and ev["forecast"] != "—" else "",
+            f"前值 {ev['previous']}" if ev.get("previous") and ev["previous"] != "—" else "",
+        ] if x) or "待市場共識更新"
+        return {
+            "type": "box", "layout": "vertical", "margin": "sm", "paddingAll": "8px",
+            "backgroundColor": "#f8fafc", "cornerRadius": "8px",
+            "contents": [
+                {"type": "box", "layout": "horizontal", "alignItems": "center", "spacing": "sm", "contents": [
+                    {"type": "box", "layout": "horizontal", "justifyContent": "center", "backgroundColor": ev.get("color", "#1e40af"), "cornerRadius": "4px", "paddingStart": "6px", "paddingEnd": "6px", "paddingTop": "2px", "paddingBottom": "2px", "flex": 0,
+                     "contents": [{"type": "text", "text": f"{ev['country_lbl']}・{ev['tier_lbl']}", "size": "xxs", "weight": "bold", "color": "#ffffff", "wrap": False}]},
+                    {"type": "text", "text": ev["date_lbl"], "size": "xxs", "weight": "bold", "color": "#475569", "align": "end", "flex": 1},
+                ]},
+                {"type": "text", "text": ev["title"], "size": "xs", "weight": "bold", "color": "#0f172a", "wrap": True, "margin": "xs"},
+                {"type": "text", "text": vals, "size": "xxs", "color": "#64748b", "margin": "xs", "wrap": True},
+            ],
+        }
+
+    cal_rows = [_econ_row(ev) for ev in data.get("econ_calendar", [])[:9]]
+    b4 = {
+        "type": "bubble", "size": "mega",
+        "header": {"type": "box", "layout": "vertical", "backgroundColor": "#1e3a8a", "paddingAll": "14px", "contents": [
+            {"type": "text", "text": "📅 近 7 日重要經濟數據公布", "color": "#ffffff", "size": "sm", "weight": "bold"},
+            {"type": "text", "text": "台美與主要央行重磅數據・台灣時間 (UTC+8)", "color": "#bfdbfe", "size": "xxs", "margin": "xs"},
+        ]},
+        "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": cal_rows or [{"type": "text", "text": "未來 7 日暫無排定重大經濟數據公布", "size": "xs", "color": "#64748b"}]},
+    }
+
     tw_txt = f"台股 {twii['price']:,.0f}({_fmt_pct(twii['pct_1d'])})" if twii else "台美戰情"
-    return {"type": "flex", "altText": f"{s['level']}｜{tw_txt}｜{data['theme_title']}"[:390], "contents": {"type": "carousel", "contents": [b1, b2, b3]}}
+    return {"type": "flex", "altText": f"{s['level']}｜{tw_txt}｜{data['theme_title']}"[:390], "contents": {"type": "carousel", "contents": [b1, b2, b3, b4]}}
 
 
-def build_breaking_alert(data: dict[str, Any]) -> list[dict[str, Any]] | None:
-    fresh_cut = data["ts"] - 4 * 3600
-    reasons: list[str] = []
-    for sym, name, th in [("^TWII", "台股加權", 2.5), ("^SOX", "費城半導體", 4.0), ("^GSPC", "S&P 500", 2.5)]:
-        q = _find(data["markets"]["indices"], sym)
-        if q and q.get("mkt_ts", 0) >= fresh_cut and q.get("pct_1d") is not None and abs(q["pct_1d"]) >= th:
-            reasons.append(f"• {name} 劇烈波動 {_fmt_pct(q['pct_1d'])}（{q['price']:,.1f}）")
-    for sym, name, th in [("CL=F", "WTI原油", 4.0), ("GC=F", "黃金", 2.5), ("^VIX", "VIX恐慌", 15.0)]:
-        q = _find(data["markets"]["macro_assets"], sym)
-        if q and q.get("mkt_ts", 0) >= fresh_cut and q.get("pct_1d") is not None and q["pct_1d"] >= th:
-            reasons.append(f"• {name} 急漲 {_fmt_pct(q['pct_1d'])}（{q['price']:,.2f}）")
-    brk = data["news"]["breaking_4h"]
-    if not reasons and not brk:
-        return None
-    lines = [f"🚨【突發戰事／行情快訊】{data['generated_at']}", ""]
-    if reasons:
-        lines.extend(["⚡ 市場急變：", *reasons, ""])
-    if brk:
-        lines.append("🌍 突發地緣／戰爭快訊：")
-        lines.extend(f"• [{n['tag']}] {n['title']}\n  {n['url']}" for n in brk)
-    return [{"type": "text", "text": "\n".join(lines).strip()}]
+def _load_alert_state(state_path: Path | None, now_ts: int) -> dict[str, Any]:
+    state: dict[str, Any] = {"sent_news": {}, "sent_shocks": {}}
+    if state_path and state_path.exists():
+        try:
+            loaded = json.loads(state_path.read_text(encoding="utf-8"))
+            state["sent_news"] = {k: v for k, v in loaded.get("sent_news", {}).items() if isinstance(v, (int, float)) and now_ts - v < 24 * 3600}
+            state["sent_shocks"] = {k: v for k, v in loaded.get("sent_shocks", {}).items() if isinstance(v, dict) and now_ts - v.get("ts", 0) < 12 * 3600}
+        except Exception:
+            pass
+    return state
+
+
+def build_breaking_alert(data: dict[str, Any], state_path: Path | None = None) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
+    now_ts = data["ts"]
+    state = _load_alert_state(state_path, now_ts)
+    fresh_cut = now_ts - int(2.5 * 3600)
+
+    shocks: list[dict[str, Any]] = []
+    shock_specs = [
+        ("indices", "^TWII", "台股加權", 2.2, True),
+        ("indices", "^SOX", "費城半導體", 3.5, True),
+        ("indices", "^GSPC", "S&P 500", 2.0, True),
+        ("indices", "^NDX", "那斯達克100", 2.5, True),
+        ("indices", "TSM", "台積電ADR", 4.0, True),
+        ("macro_assets", "CL=F", "WTI原油", 4.0, True),
+        ("macro_assets", "GC=F", "黃金期貨", 2.5, True),
+        ("macro_assets", "TWD=X", "美元/台幣", 1.0, True),
+        ("macro_assets", "^VIX", "VIX恐慌", 15.0, False),
+    ]
+    for group, sym, name, th, both_dirs in shock_specs:
+        q = _find(data["markets"][group], sym)
+        if not q or q.get("mkt_ts", 0) < fresh_cut or q.get("pct_1d") is None:
+            continue
+        pct = q["pct_1d"]
+        triggered = (abs(pct) >= th) if both_dirs else (pct >= th or (sym == "^VIX" and (q.get("price") or 0) >= 28.0))
+        if not triggered:
+            continue
+        prev = state["sent_shocks"].get(sym)
+        if prev and (now_ts - prev.get("ts", 0) < 6 * 3600) and abs(pct - prev.get("pct", 0)) < 2.0:
+            continue
+        shocks.append({"sym": sym, "name": name, "price": q["price"], "pct": pct})
+        state["sent_shocks"][sym] = {"ts": now_ts, "pct": round(pct, 2)}
+
+    # Filter instant breaking news against persistent 24h sent_news fingerprints
+    new_brk: list[dict[str, Any]] = []
+    sent_fps = list(state["sent_news"].keys())
+    for item in data["news"].get("breaking_instant", []):
+        fp = _norm_title(item["title"])[:24] or item["url"]
+        if item["url"] in state["sent_news"] or fp in state["sent_news"]:
+            continue
+        if any(_is_similar_title(item["title"], old_fp) for old_fp in sent_fps):
+            continue
+        new_brk.append(item)
+        state["sent_news"][fp] = now_ts
+        state["sent_news"][item["url"]] = now_ts
+        sent_fps.append(fp)
+        if len(new_brk) >= 4:
+            break
+
+    if not shocks and not new_brk:
+        return None, state
+
+    # Build urgent red LINE Flex Alert Card (1 single LINE message object)
+    headline_tag = new_brk[0]["tag"] if new_brk else "⚡ 市場劇烈波動警報"
+    header_color = new_brk[0]["color"] if new_brk else "#dc2626"
+    body_contents: list[dict[str, Any]] = []
+
+    if new_brk:
+        body_contents.append({"type": "text", "text": "🌍 最新突發事件（點擊看即時全文）", "size": "xs", "weight": "bold", "color": "#991b1b"})
+        for n in new_brk:
+            age_m = max(1, (now_ts - n["ts"]) // 60) if n.get("ts") else 0
+            age_s = f"{age_m} 分鐘前" if age_m < 120 else f"{age_m // 60} 小時前"
+            row: dict[str, Any] = {
+                "type": "box", "layout": "vertical", "margin": "sm", "paddingAll": "8px",
+                "backgroundColor": "#fef2f2", "cornerRadius": "8px",
+                "contents": [
+                    {"type": "box", "layout": "horizontal", "alignItems": "center", "contents": [
+                        {"type": "box", "layout": "horizontal", "justifyContent": "center", "backgroundColor": n["color"], "cornerRadius": "4px", "paddingStart": "6px", "paddingEnd": "6px", "paddingTop": "2px", "paddingBottom": "2px", "flex": 0,
+                         "contents": [{"type": "text", "text": n["tag"], "size": "xxs", "weight": "bold", "color": "#ffffff", "wrap": False}]},
+                        {"type": "text", "text": f"{n.get('src', '快訊')}・{age_s}" if age_m else n.get("src", "快訊"), "size": "xxs", "color": "#64748b", "align": "end", "flex": 1},
+                    ]},
+                    {"type": "text", "text": n["title"], "size": "xs", "weight": "bold", "color": "#0f172a", "wrap": True, "maxLines": 3, "margin": "xs"},
+                ],
+            }
+            if n.get("url", "").startswith("http") and len(n["url"]) <= 950:
+                row["action"] = {"type": "uri", "uri": n["url"]}
+            body_contents.append(row)
+
+    if shocks:
+        if body_contents:
+            body_contents.append({"type": "separator", "margin": "md"})
+        body_contents.append({"type": "text", "text": "⚡ 即時行情劇烈異動", "size": "xs", "weight": "bold", "color": "#9a3412", "margin": "sm"})
+        for sh in shocks:
+            col = "#dc2626" if sh["pct"] >= 0 else "#16a34a"
+            body_contents.append({
+                "type": "box", "layout": "horizontal", "margin": "xs",
+                "contents": [
+                    {"type": "text", "text": f"• {sh['name']}", "size": "xs", "weight": "bold", "color": "#0f172a", "flex": 2},
+                    {"type": "text", "text": f"{sh['price']:,.2f} ({_fmt_pct(sh['pct'])})", "size": "xs", "weight": "bold", "color": col, "align": "end", "flex": 3},
+                ],
+            })
+
+    # Compact live hedge snapshot footer
+    idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
+    vix, gold, oil, sox = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F"), _find(idx, "^SOX")
+    snap_bits = [x for x in [
+        f"VIX {vix['price']:.1f}" if vix else "",
+        f"黃金 {_fmt_pct(gold['pct_1d'])}" if gold else "",
+        f"原油 ${oil['price']:.1f}" if oil else "",
+        f"費半 {_fmt_pct(sox['pct_1d'])}" if sox else "",
+    ] if x]
+    if snap_bits:
+        body_contents.append({"type": "box", "layout": "vertical", "margin": "md", "paddingAll": "8px", "backgroundColor": "#f1f5f9", "cornerRadius": "8px", "contents": [
+            {"type": "text", "text": "📊 避險即時快照：" + "｜".join(snap_bits), "size": "xxs", "color": "#334155", "wrap": True},
+        ]})
+
+    bubble = {
+        "type": "bubble", "size": "mega",
+        "header": {"type": "box", "layout": "vertical", "backgroundColor": header_color, "paddingAll": "14px", "contents": [
+            {"type": "text", "text": f"{headline_tag}｜即時快訊", "color": "#ffffff", "size": "md", "weight": "bold"},
+            {"type": "text", "text": f"偵測時間：{data['generated_at']} (台灣時間)", "color": "#fee2e2", "size": "xxs", "margin": "xs"},
+        ]},
+        "body": {"type": "box", "layout": "vertical", "spacing": "xs", "paddingAll": "14px", "contents": body_contents},
+    }
+    alt_summary = new_brk[0]["title"] if new_brk else f"{shocks[0]['name']} {_fmt_pct(shocks[0]['pct'])}"
+    return [{"type": "flex", "altText": f"🚨 即時快訊｜{alt_summary}"[:390], "contents": bubble}], state
 
 
 def push_line_messages(messages: list[dict[str, Any]]) -> bool:
@@ -1389,6 +1849,7 @@ def main() -> None:
     parser.add_argument("--generate-only", action="store_true")
     parser.add_argument("--payload-file", default="/tmp/line_payload.json")
     parser.add_argument("--send-payload", action="store_true")
+    parser.add_argument("--state-file", default="daily-report/alert_state.json")
     args = parser.parse_args()
     chart_files = ("market_trend.png", "macro_radar.png", "us_daily_focus.png")
 
@@ -1400,7 +1861,8 @@ def main() -> None:
         msgs = json.loads(p.read_text(encoding="utf-8"))
         if not msgs:
             return
-        if args.image_base_url and any(m.get("type") == "flex" for m in msgs):
+        is_daily_carousel = any(m.get("type") == "flex" and m.get("contents", {}).get("type") == "carousel" for m in msgs)
+        if args.image_base_url and is_daily_carousel:
             base, ts = args.image_base_url.rstrip("/"), int(time.time())
             img_msgs = [{"type": "image", "originalContentUrl": f"{base}/{fn}?v={ts}", "previewImageUrl": f"{base}/{fn}?v={ts}"} for fn in chart_files]
             msgs = (img_msgs + [m for m in msgs if m.get("type") != "image"])[:5]
@@ -1410,27 +1872,33 @@ def main() -> None:
 
     data = collect_all_data(mode=args.mode, theme_override=args.theme)
     if args.mode == "alert":
-        msgs = build_breaking_alert(data)
+        state_path = Path(args.state_file) if args.state_file else None
+        msgs, new_state = build_breaking_alert(data, state_path=state_path)
         if not msgs:
-            print("[Alert] 目前無突發戰事或極端行情異動，維持靜音。")
+            print("[Alert] 目前無新增突發戰事、即時重大事件或極端行情異動，維持靜音。")
             return
         if args.generate_only:
-            Path(args.payload_file).write_text(json.dumps(msgs, ensure_ascii=False), encoding="utf-8")
+            Path(args.payload_file).write_text(json.dumps(msgs, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"[Alert] 偵測到突發事件，已輸出 payload 至 {args.payload_file}")
             return
         if not push_line_messages(msgs):
             raise SystemExit(1)
+        if state_path:
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            state_path.write_text(json.dumps(new_state, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"[Alert] 已更新防重複狀態檔：{state_path}")
         return
 
     generate_charts(data, Path(args.charts_dir))
     commentary_msg = {"type": "text", "text": build_narrative_commentary(data)}
-    msgs: list[dict[str, Any]] = [build_flex_carousel(data), commentary_msg]
+    msgs = [build_flex_carousel(data), commentary_msg]
     if args.image_base_url:
         base, ts = args.image_base_url.rstrip("/"), data["ts"]
         msgs = [{"type": "image", "originalContentUrl": f"{base}/{fn}?v={ts}", "previewImageUrl": f"{base}/{fn}?v={ts}"} for fn in chart_files] + msgs
 
     if args.generate_only:
         Path(args.payload_file).write_text(json.dumps(msgs, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[OK] 已生成 3 張圖表 ＋ 互動卡片 ＋ 白話盤勢解說（專題：{data['theme_key']}）")
+        print(f"[OK] 已生成 3 張圖表 ＋ 4 頁互動卡片（含近 7 日經濟日曆）＋ 白話盤勢解說（專題：{data['theme_key']}）")
         return
     if not push_line_messages(msgs):
         raise SystemExit(1)
