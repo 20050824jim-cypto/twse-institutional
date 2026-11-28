@@ -40,7 +40,7 @@ select { background: #161a23; color: #d1d4dc; border: 1px solid #2a2f3b; border-
 .y-drag.right { right: 0; width: 80px; }
 .y-drag.right:hover, .y-drag.right.dragging { background: rgba(240, 185, 11, 0.08); border-left: 1px dashed rgba(240, 185, 11, 0.45); }
 .y-drag.left:hover, .y-drag.left.dragging { background: rgba(255, 255, 255, 0.05); border-right: 1px dashed rgba(255, 255, 255, 0.25); }
-.axis-tools { position: absolute; right: 8px; bottom: 50px; z-index: 6; display: flex; gap: 4px; }
+.axis-tools { position: absolute; right: 4px; bottom: 21px; z-index: 6; display: flex; gap: 4px; }
 .axis-btn { background: #0b0e14; color: #7d8394; border: 1px solid #2a2f3b; border-radius: 5px; padding: 2px 7px; font-size: 11px; font-weight: 600; cursor: pointer; line-height: 1.4; }
 .axis-btn:hover { color: #fff; border-color: #4a5266; }
 .axis-btn.active { color: #f0b90b; border-color: rgba(240, 185, 11, 0.55); background: rgba(240, 185, 11, 0.1); }
