@@ -838,38 +838,42 @@ def _fmt_num(v: float | int | None, fmt: str = "+.1f", suffix: str = "") -> str:
 
 def summarize_situation(data: dict[str, Any]) -> dict[str, Any]:
     idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
-    twii, sox = _find(idx, "^TWII"), _find(idx, "^SOX")
-    vix, gold, oil = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F")
+    vix, gold, oil, twd = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F"), _find(mac, "TWD=X")
     twse, taifex, tw_m, us_m = data["twse"], data["taifex"], data["tw_macro"], data["us_macro"]
+    bls, bea, fis, tr = us_m.get("bls", {}), us_m.get("bea", {}), us_m.get("fiscal", {}), us_m.get("treasury", {})
 
     risk = 0
-    if twii and (twii.get("bias_60") or 0) < 0:
+    if (y10 := tr.get("y10")) is not None and y10 >= 4.5:
         risk += 2
     if vix and (vix.get("price") or 0) >= 20:
         risk += 1
     if (f_oi := taifex.get("tx_oi", {}).get("外資及陸資", {}).get("net_oi")) is not None and f_oi <= -40000:
         risk += 2
-    if (y10 := us_m.get("treasury", {}).get("y10")) is not None and y10 >= 4.5:
-        risk += 1
     if (cyc := tw_m.get("cycle")) and cyc["signal"] == "紅" and cyc.get("ratio_down", 0) >= 3:
+        risk += 1
+    if (bls.get("ppi", {}).get("yoy") or 0) >= 3.5 or (bls.get("cpi", {}).get("yoy") or 0) >= 3.0:
         risk += 1
 
     if risk >= 5:
-        level, color, advice = "🔴 偏防禦・高波動警戒", "#dc2626", "反彈先看月線壓力，控管倉位、勿融資追高"
+        level, color, advice = "🔴 防禦配置・資金保守", "#dc2626", "現金／短債拉高至 4～5 成，股票採定期定額或拉回分批慢買、不開槓桿"
     elif risk >= 3:
-        level, color, advice = "🟡 震盪整理・審慎操作", "#d97706", "多空訊號分歧，中性持股並緊盯季線與外資期貨"
+        level, color, advice = "🟡 均衡配置・分批佈局", "#d97706", "股債與現金採 6：4 均衡配置，依總經節奏分批承接核心資產"
     else:
-        level, color, advice = "🟢 偏多穩健・順勢偏多", "#16a34a", "均線與波動結構健康，順勢持有留意美債變化"
+        level, color, advice = "🟢 順勢配置・核心續抱", "#16a34a", "總經與資金環境友善，維持 7～8 成核心部位並逢回分批加碼"
 
     lines = []
-    if twii:
-        pos = "月季線下方" if (twii.get("bias_60") or 0) < 0 else ("季線上整理" if (twii.get("bias_20") or 0) < 0 else "月季線多頭")
-        lines.append(f"📈 大盤：{pos}（距季線 {_fmt_pct(twii['bias_60'])}）｜費半 {_fmt_pct(sox['pct_1d']) if sox else '—'}")
-    f_spot, pcr = twse.get("institutional", {}).get("foreign"), taifex.get("pcr", {}).get("oi_ratio")
-    if f_oi is not None or f_spot is not None:
-        lines.append("🏦 外資：" + "・".join(x for x in [f"現貨 {f_spot:+.0f}億" if f_spot is not None else "", f"期貨 {f_oi:+,d}口" if f_oi is not None else "", f"P/C {pcr:.0f}%" if pcr is not None else ""] if x))
+    if cyc:
+        exp_v = tw_m.get("export", {}).get("yoy")
+        rd = cyc.get("ratio_down", 0)
+        lines.append(f"🇹🇼 台灣總經：{cyc['signal']}燈 {cyc['score']}分(連{cyc['streak']}月)｜出口 {_fmt_num(exp_v, '+.1f', '%')}{f'｜領先÷落後連{rd}降' if rd >= 2 else ''}")
+    f_spot = twse.get("institutional", {}).get("foreign")
+    if f_oi is not None or f_spot is not None or twd:
+        lines.append("💰 資金動向：" + "・".join(x for x in [
+            f"外資現貨 {f_spot:+.0f}億" if f_spot is not None else "",
+            f"期貨 {f_oi:+,d}口" if f_oi is not None else "",
+            f"台幣 {twd['price']:.2f}" if twd and twd.get("price") else "",
+        ] if x))
 
-    bls, bea, fis, tr = us_m.get("bls", {}), us_m.get("bea", {}), us_m.get("fiscal", {}), us_m.get("treasury", {})
     tk = data["theme_key"]
     if tk == "inflation":
         lines.append(f"🇺🇸 通膨焦點：CPI {_fmt_num(bls.get('cpi', {}).get('yoy'), '.2f', '%')}・PPI {_fmt_num(bls.get('ppi', {}).get('yoy'), '.2f', '%')}・核心PCE {_fmt_num(bea.get('core_pce', {}).get('yoy'), '.2f', '%')}・時薪 {_fmt_num(bls.get('wage', {}).get('yoy'), '.2f', '%')}")
@@ -884,103 +888,121 @@ def summarize_situation(data: dict[str, Any]) -> dict[str, Any]:
         lines.append(f"🇺🇸 財政廣度：美債總額 ${_fmt_num(fis.get('debt_t'), '.2f', '兆')}・平均利率 {_fmt_num(fis.get('avg_rate'), '.2f', '%')}・羅素2000 {_fmt_pct(rut['pct_1d']) if rut else '—'}")
 
     war_regs = list(dict.fromkeys(w["tag"] for w in data["news"]["war"]))[:3]
-    lines.append("🌍 戰爭避險：" + "・".join(x for x in [f"VIX {vix['price']:.1f}" if vix and vix.get("price") else "", f"金 {_fmt_pct(gold['pct_1d'])}" if gold else "", f"油 ${oil['price']:.0f}" if oil and oil.get("price") else "", f"焦點:{'、'.join(war_regs)}" if war_regs else "暫無升級"] if x))
+    lines.append("🌍 情勢避險：" + "・".join(x for x in [f"VIX {vix['price']:.1f}" if vix and vix.get("price") else "", f"金 {_fmt_pct(gold['pct_1d'])}" if gold else "", f"油 ${oil['price']:.0f}" if oil and oil.get("price") else "", f"焦點:{'、'.join(war_regs)}" if war_regs else "暫無升級"] if x))
     return {"level": level, "color": color, "advice": advice, "points": lines, "risk": risk}
 
 
 # ===========================================================================
-# 🆕 精簡白話盤勢與經濟局勢速讀（最先傳送，~300 字 10 秒讀完）
+# 🆕 精簡總經數據、情勢資金與操作方式解讀（最先傳送，不談短線盤面漲跌）
 # ===========================================================================
 def build_narrative_commentary(data: dict[str, Any]) -> str:
     s = summarize_situation(data)
-    idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
-    twii, tsmc, gspc, sox, tsm_adr = (
-        _find(idx, "^TWII"), _find(idx, "2330.TW"), _find(idx, "^GSPC"),
-        _find(idx, "^SOX"), _find(idx, "TSM"),
+    mac = data["markets"]["macro_assets"]
+    vix, dxy, twd, gold, oil = (
+        _find(mac, "^VIX"), _find(mac, "DX-Y.NYB"), _find(mac, "TWD=X"),
+        _find(mac, "GC=F"), _find(mac, "CL=F"),
     )
-    vix, gold, oil = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F")
     twse, taifex, tw_m, us_m = data["twse"], data["taifex"], data["tw_macro"], data["us_macro"]
-    bls, bea, tr = us_m.get("bls", {}), us_m.get("bea", {}), us_m.get("treasury", {})
-    hour_tw = datetime.fromtimestamp(data["ts"], tz=TZ_TW).hour
-    session_tag = "早盤前瞻" if hour_tw < 14 else "盤後速讀"
+    bls, bea, tr, fis = us_m.get("bls", {}), us_m.get("bea", {}), us_m.get("treasury", {}), us_m.get("fiscal", {})
+    effr = us_m.get("rates", {}).get("effr")
 
-    # 1. 股票盤面（精簡 2 句）
-    stock_bits: list[str] = []
-    if twii:
-        p, m20, m60 = twii["price"], twii.get("ma20"), twii.get("ma60")
-        p1, p5 = twii.get("pct_1d"), twii.get("pct_5d")
-        tsmc_s = f"、台積電 {tsmc['price']:,.0f}({_fmt_pct(tsmc['pct_1d'])})" if tsmc else ""
-        if m20 and m60 and p < m20 and p < m60:
-            reb = f"，5日彈 {_fmt_pct(p5)} 先看跌深反彈" if (p5 or 0) >= 2.0 else ""
-            stock_bits.append(f"台股 {p:,.0f}({_fmt_pct(p1)}){tsmc_s}，仍在月線 {m20:,.0f}／季線 {m60:,.0f} 下方{reb}")
-        elif m20 and m60 and p >= m60 and p < m20:
-            stock_bits.append(f"台股 {p:,.0f}({_fmt_pct(p1)}){tsmc_s}，破月線 {m20:,.0f} 守季線 {m60:,.0f} 屬高檔整理")
-        elif m20 and m60:
-            stock_bits.append(f"台股 {p:,.0f}({_fmt_pct(p1)}){tsmc_s}，站穩月季線上維持多頭")
-        else:
-            stock_bits.append(f"台股 {p:,.0f}({_fmt_pct(p1)}){tsmc_s}")
-
-    if sox:
-        adr_s = f"、台積ADR {_fmt_pct(tsm_adr['pct_1d'])}" if tsm_adr else ""
-        stock_bits.append(f"費半 {_fmt_pct(sox['pct_1d'])}{adr_s}")
+    # 1. 情勢與資金流向（利率定價、匯率、外資資金態度、避險流向與地緣）
+    flow_bits: list[str] = []
+    y10 = tr.get("y10")
+    if y10 is not None:
+        rate_tone = "偏緊壓抑風險資產" if y10 >= 4.5 else ("中性觀望" if y10 >= 4.0 else "寬鬆友善")
+        effr_s = f"／Fed {effr:.2f}%" if effr is not None else ""
+        flow_bits.append(f"美債10Y {y10:.2f}%{effr_s}（資金環境{rate_tone}）")
+    if twd and twd.get("price"):
+        dxy_s = f"、美元指數 {dxy['price']:.1f}" if dxy and dxy.get("price") else ""
+        flow_bits.append(f"台幣 {twd['price']:.2f}{dxy_s}{'（資金偏外流）' if twd['price'] >= 32.3 else '（匯市持穩）'}")
 
     f_spot = twse.get("institutional", {}).get("foreign")
     t_spot = twse.get("institutional", {}).get("trust")
     f_oi = taifex.get("tx_oi", {}).get("外資及陸資", {}).get("net_oi")
     if f_spot is not None and f_oi is not None:
         if f_spot < -100 and f_oi <= -35000:
-            t_s = f"、投信 +{t_spot:.0f}億撐盤" if (t_spot or 0) > 15 else ""
-            stock_bits.append(f"外資賣 {abs(f_spot):.0f}億＋期貨空單 {abs(f_oi)/10000:.1f}萬口{t_s}（土洋對作）")
+            t_s = f"、內資投信承接 +{t_spot:.0f}億" if (t_spot or 0) > 15 else ""
+            flow_bits.append(f"外資撤出 {abs(f_spot):.0f}億＋期貨避險空單 {abs(f_oi)/10000:.1f}萬口{t_s}")
         elif f_spot > 100 and f_oi > -20000:
-            stock_bits.append(f"外資買 +{f_spot:.0f}億、期貨 {f_oi:+,d}口，籌碼轉多")
+            flow_bits.append(f"外資回流 +{f_spot:.0f}億（期貨 {f_oi:+,d}口），資金轉寬鬆")
         else:
-            stock_bits.append(f"外資現貨 {f_spot:+.0f}億、期貨 {f_oi:+,d}口")
+            flow_bits.append(f"外資進出中性（現貨 {f_spot:+.0f}億、期貨 {f_oi:+,d}口）")
     elif f_oi is not None:
-        stock_bits.append(f"外資期貨 {f_oi:+,d}口")
+        flow_bits.append(f"外資期貨避險部位 {f_oi:+,d}口")
 
-    # 2. 經濟局勢（美台各 1 句）
+    war_regs = list(dict.fromkeys(w["tag"] for w in data["news"]["war"]))[:3]
+    hedge_parts = [x for x in [
+        f"VIX {vix['price']:.1f}" if vix and vix.get("price") else "",
+        f"油 ${oil['price']:.0f}" if oil and oil.get("price") else "",
+        f"地緣{'/'.join(war_regs)}" if war_regs else "",
+    ] if x]
+    if hedge_parts:
+        flow_bits.append("避險情緒" + ("升溫" if (vix and (vix.get("price") or 0) >= 20) else "平穩") + f"（{'｜'.join(hedge_parts)}）")
+
+    # 2. 總體經濟數據分析（美國＋台灣＋今日專題核心判讀）
     macro_bits: list[str] = []
     cpi_v, ppi_v, pce_v = bls.get("cpi", {}).get("yoy"), bls.get("ppi", {}).get("yoy"), bea.get("core_pce", {}).get("yoy")
-    gdp_v, unemp_v, y10 = bea.get("gdp", {}).get("val"), bls.get("unemp", {}).get("val"), tr.get("y10")
-    if y10 is not None:
-        if (ppi_v or 0) >= 3.5 or (cpi_v or 0) >= 3.0 or (pce_v or 0) >= 2.8:
-            macro_bits.append(f"美國成長穩（GDP {_fmt_num(gdp_v, '+.1f', '%')}、失業 {_fmt_num(unemp_v, '.1f', '%')}）但通膨偏黏（CPI {_fmt_num(cpi_v, '.2f', '%')}、PPI {_fmt_num(ppi_v, '.2f', '%')}），10Y 美債 {y10:.2f}% 壓抑估值")
-        elif (unemp_v or 0) >= 4.5:
-            macro_bits.append(f"美國失業率升至 {unemp_v:.1f}% 顯現降溫，關注降息與放緩（10Y 美債 {y10:.2f}%）")
-        else:
-            macro_bits.append(f"美國溫和擴張（GDP {_fmt_num(gdp_v, '+.1f', '%')}、核心PCE {_fmt_num(pce_v, '.2f', '%')}），10Y 美債 {y10:.2f}% 偏軟著陸")
+    gdp_v, unemp_v, nf_v = bea.get("gdp", {}).get("val"), bls.get("unemp", {}).get("val"), bls.get("nonfarm_k", {}).get("diff")
+    g_parts = [x for x in [
+        f"GDP {_fmt_num(gdp_v, '+.1f', '%')}" if gdp_v is not None else "",
+        f"失業 {_fmt_num(unemp_v, '.1f', '%')}" if unemp_v is not None else "",
+        f"非農 {_fmt_num(nf_v, '+.0f', 'K')}" if nf_v is not None else "",
+    ] if x]
+    i_parts = [x for x in [
+        f"CPI {_fmt_num(cpi_v, '.2f', '%')}" if cpi_v is not None else "",
+        f"核心PCE {_fmt_num(pce_v, '.2f', '%')}" if pce_v is not None else "",
+        f"PPI {_fmt_num(ppi_v, '.2f', '%')}" if ppi_v is not None else "",
+    ] if x]
+    g_str = f"（{'、'.join(g_parts)}）" if g_parts else ""
+    i_str = f"（{'、'.join(i_parts)}）" if i_parts else ""
+
+    if (ppi_v or 0) >= 3.5 or (cpi_v or 0) >= 3.0 or (pce_v or 0) >= 2.8:
+        macro_bits.append(f"美國實體穩{g_str}但通膨偏黏{i_str}，壓縮降息空間")
+    elif (unemp_v or 0) >= 4.5:
+        macro_bits.append(f"美國就業降溫（失業率 {unemp_v:.1f}%），通膨緩解但須防放緩")
+    elif g_parts or i_parts:
+        macro_bits.append(f"美國溫和擴張{g_str}{i_str}，朝軟著陸發展")
 
     cyc = tw_m.get("cycle")
+    exp_v, semi_v = tw_m.get("export", {}).get("yoy"), tw_m.get("semi_imp", {}).get("yoy")
     if cyc:
+        exp_s = f"、出口 {_fmt_num(exp_v, '+.1f', '%')}" if exp_v is not None else ""
         if cyc["signal"] == "紅" and cyc.get("ratio_down", 0) >= 3:
-            macro_bits.append(f"台灣連 {cyc['streak']} 紅燈({cyc['score']}分)但領先÷落後連 {cyc['ratio_down']} 降，基本面熱但高檔易洗盤")
+            macro_bits.append(f"台灣連 {cyc['streak']} 紅燈({cyc['score']}分){exp_s}，但領先÷落後連 {cyc['ratio_down']} 降，景氣步入高原中後段")
+        elif cyc["signal"] == "藍":
+            macro_bits.append(f"台灣亮藍燈({cyc['score']}分)，處景氣谷底區，長線具佈局價值")
         else:
-            macro_bits.append(f"台灣{cyc['signal']}燈({cyc['score']}分)，基本面穩健")
+            macro_bits.append(f"台灣{cyc['signal']}燈({cyc['score']}分){exp_s}，景氣擴張穩健")
 
-    # 3. 避險與操作（1 句定調）
-    war_regs = list(dict.fromkeys(w["tag"] for w in data["news"]["war"]))[:3]
-    risk_bits = [x for x in [
-        f"地緣{'/'.join(war_regs)}" if war_regs else "",
-        f"VIX {vix['price']:.1f}" if vix and vix.get("price") else "",
-        f"金 {_fmt_pct(gold['pct_1d'])}" if gold else "",
-        f"油 ${oil['price']:.0f}" if oil and oil.get("price") else "",
-    ] if x]
+    tk = data["theme_key"]
+    if tk == "inflation" and ppi_v is not None:
+        macro_bits.append(f"專題：上游 PPI({ppi_v:.2f}%) 高於 CPI，留意成本傳導")
+    elif tk == "labor" and bls.get("jolts_m", {}).get("val") is not None:
+        macro_bits.append(f"專題：JOLTS 職缺 {bls['jolts_m']['val']:.2f}M 仍穩，Fed 不急降息")
+    elif tk == "yields" and tr.get("spread_10_2") is not None:
+        macro_bits.append(f"專題：美債曲線半年上移（10Y-2Y {tr['spread_10_2']:+.2f}%），高利率抽緊資金")
+    elif tk == "growth" and bea.get("saving_rate", {}).get("val") is not None:
+        macro_bits.append(f"專題：儲蓄率降至 {bea['saving_rate']['val']:.1f}%，留意消費續航力")
+    elif tk == "debt_breadth" and fis.get("debt_t") is not None:
+        macro_bits.append(f"專題：美債達 ${fis['debt_t']:.2f}兆，發債供給使長端利率易漲難跌")
+
+    # 3. 操作方式（資產配置與進場節奏，不談短線價位）
     if s["risk"] >= 5:
-        m20_s = f"{twii['ma20']:,.0f}" if (twii and twii.get("ma20")) else "月線"
-        act = f"降槓桿留現金、反彈月線({m20_s})不追高，待「站回月線＋VIX<20＋美債回落」再轉積極"
+        method = "採「防禦收息＋分批慢買」：現金／短債拉高至 4～5 成、零槓桿，股票僅用定期定額或拉回分批承接大型核心資產；待「通膨降溫＋美債回落＋外資回流」再拉高持股。"
     elif s["risk"] >= 3:
-        act = "維持 5～6 成中性持股、選股不追高，盯緊季線支撐與外資空單"
+        method = "採「股債均衡＋紀律分批」：維持約 6 成核心股＋4 成現金／債券，不重押、依總經節奏分批定期定額。"
     else:
-        act = "均線與風險健康，順勢偏多持有並以月線設移動停利"
+        method = "採「核心長抱＋逢回加碼」：總經與資金友善，維持 7～8 成核心部位（市值型／績優股），留 2～3 成現金逢回承接。"
 
     return "\n".join([
-        f"🎙️【今日盤勢速讀｜{session_tag}】{data['date_str']}",
+        f"🎙️【總經數據與資金情勢解讀】{data['date_str']}",
         "",
-        f"📊 盤面：{'；'.join(stock_bits)}。",
-        f"🧭 經濟：{'；'.join(macro_bits)}。",
-        f"🎯 操作（{s['level']}）：{'｜'.join(risk_bits)}。{act}。",
+        f"💰 情勢與資金：{'；'.join(flow_bits)}。",
+        f"🧭 總經分析：{'；'.join(macro_bits)}。",
+        f"🎯 操作方式（{s['level']}）：{method}",
         "",
-        "👇 下方依序為 3 張戰情圖（含近 7 日經濟數據圖）與新聞互動卡",
+        "👇 下方依序附 3 張數據圖表（含近 7 日經濟數據圖）與新聞卡",
     ])
 
 
@@ -1584,9 +1606,10 @@ def _news_row(item: dict[str, Any]) -> dict[str, Any]:
 def build_flex_carousel(data: dict[str, Any]) -> dict[str, Any]:
     s = summarize_situation(data)
     idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
-    twii, sox = _find(idx, "^TWII"), _find(idx, "^SOX")
-    vix, gold, oil = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F")
+    twii = _find(idx, "^TWII")
+    vix, dxy, twd, gold, oil = _find(mac, "^VIX"), _find(mac, "DX-Y.NYB"), _find(mac, "TWD=X"), _find(mac, "GC=F"), _find(mac, "CL=F")
     y10 = data["us_macro"].get("treasury", {}).get("y10")
+    cyc = data["tw_macro"].get("cycle")
 
     def kpi_box(lbl: str, val: str, sub: str, col: str) -> dict[str, Any]:
         return {"type": "box", "layout": "vertical", "flex": 1, "paddingAll": "8px", "backgroundColor": "#f1f5f9", "cornerRadius": "8px",
@@ -1595,23 +1618,23 @@ def build_flex_carousel(data: dict[str, Any]) -> dict[str, Any]:
     b1 = {
         "type": "bubble", "size": "mega",
         "header": {"type": "box", "layout": "vertical", "backgroundColor": s["color"], "paddingAll": "14px", "contents": [
-            {"type": "text", "text": f"🧭 每日市場情勢｜{data['date_str']}", "color": "#ffffff", "size": "sm", "weight": "bold"},
+            {"type": "text", "text": f"🧭 總經與資金情勢｜{data['date_str']}", "color": "#ffffff", "size": "sm", "weight": "bold"},
             {"type": "text", "text": s["level"], "color": "#ffffff", "size": "md", "weight": "bold", "margin": "xs"},
             {"type": "text", "text": f"🇺🇸 {data['theme_title']}", "color": "#fef9c3", "size": "xxs", "margin": "xs", "wrap": True},
         ]},
         "body": {"type": "box", "layout": "vertical", "spacing": "sm", "paddingAll": "14px", "contents": [
             {"type": "box", "layout": "horizontal", "spacing": "sm", "contents": [
-                kpi_box("台股加權", f"{twii['price']:,.0f}" if twii else "—", _fmt_pct(twii["pct_1d"]) if twii else "—", "#dc2626" if (twii and (twii["pct_1d"] or 0) >= 0) else "#16a34a"),
-                kpi_box("費城半導體", f"{sox['price']:,.0f}" if sox else "—", _fmt_pct(sox["pct_1d"]) if sox else "—", "#dc2626" if (sox and (sox["pct_1d"] or 0) >= 0) else "#16a34a"),
+                kpi_box("美債 10Y", f"{y10:.2f}%" if y10 is not None else "—", f"利差 {_fmt_num(data['us_macro'].get('treasury', {}).get('spread_10_2'), '+.2f', '%')}", "#dc2626" if (y10 or 0) >= 4.5 else "#0f172a"),
+                kpi_box("台灣景氣燈號", f"{cyc['signal']}燈 {cyc['score']}分" if cyc else "—", f"連{cyc['streak']}月" if cyc else "—", "#dc2626" if (cyc and cyc["signal"] == "紅") else "#0284c7"),
             ]},
             {"type": "box", "layout": "horizontal", "spacing": "sm", "contents": [
-                kpi_box("美債 10Y", f"{y10:.2f}%" if y10 is not None else "—", f"利差 {_fmt_num(data['us_macro'].get('treasury', {}).get('spread_10_2'), '+.2f', '%')}", "#0f172a"),
-                kpi_box("恐慌 VIX", f"{vix['price']:.1f}" if vix else "—", _fmt_pct(vix["pct_1d"]) if vix else "—", "#dc2626" if (vix and (vix["price"] or 0) >= 20) else "#16a34a"),
+                kpi_box("美元／台幣", f"{twd['price']:.2f}" if twd and twd.get("price") else "—", f"DXY {dxy['price']:.1f}" if dxy and dxy.get("price") else "匯率資金", "#0f172a"),
+                kpi_box("避險 VIX", f"{vix['price']:.1f}" if vix else "—", f"油 ${oil['price']:.0f}" if oil and oil.get("price") else "避險水位", "#dc2626" if (vix and (vix["price"] or 0) >= 20) else "#16a34a"),
             ]},
             {"type": "separator", "margin": "md"},
             *[{"type": "text", "text": pt, "size": "xs", "color": "#1e293b", "wrap": True} for pt in s["points"]],
             {"type": "box", "layout": "vertical", "margin": "md", "paddingAll": "10px", "backgroundColor": "#fef3c7", "cornerRadius": "8px",
-             "contents": [{"type": "text", "text": f"💡 操作定調：{s['advice']}", "size": "xs", "weight": "bold", "color": "#92400e", "wrap": True}]},
+             "contents": [{"type": "text", "text": f"💡 操作方式：{s['advice']}", "size": "xs", "weight": "bold", "color": "#92400e", "wrap": True}]},
         ]},
     }
     b2 = {
