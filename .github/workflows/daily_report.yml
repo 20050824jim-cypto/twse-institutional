@@ -1,0 +1,53 @@
+name: Daily Market & Macro Report (LINE)
+
+on:
+  schedule:
+    # 台灣時間 (UTC+8) 週一～週五 早上 08:00（UTC 00:00）-> 盤前＋美股重點
+    - cron: '0 0 * * 1-5'
+    # 台灣時間 (UTC+8) 週一～週五 下午 16:30（UTC 08:30）-> 台股盤後＋三大法人籌碼
+    - cron: '30 8 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '選擇報告模式 (all=完整雙合, morning=盤前, afternoon=盤後)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - morning
+          - afternoon
+
+jobs:
+  send-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Determine report mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "report_mode=${{ github.event.inputs.mode }}" >> $GITHUB_OUTPUT
+          elif [ "${{ github.event.schedule }}" = "0 0 * * 1-5" ]; then
+            echo "report_mode=morning" >> $GITHUB_OUTPUT
+          else
+            echo "report_mode=afternoon" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Run Market Daily Report & Push LINE
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: python3 daily-report/bot.py --mode "${{ steps.mode.outputs.report_mode }}"
