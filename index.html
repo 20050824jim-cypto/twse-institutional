@@ -91,13 +91,37 @@
           <button id="btnFullscreen" class="fs-btn" title="全螢幕檢視 (Esc 退出)">⛶ 全螢幕</button>
         </div>
       </div>
-      <div class="chart-stage">
-        <div id="chart"></div>
-        <div id="yAxisLeft" class="y-drag left" title="上下拖曳縮放左側億元軸｜按住 Shift 拖曳可上下平移｜點兩下重設"></div>
-        <div id="yAxisRight" class="y-drag right" title="上下拖曳縮放右側指數縱軸（仿 TradingView）｜按住 Shift 拖曳可平移｜點兩下重設"></div>
-        <div class="axis-tools">
-          <button id="btnLog" class="axis-btn" title="切換對數價格座標 (Log)">Log</button>
-          <button id="btnAuto" class="axis-btn active" title="恢復縱軸自動縮放 (Auto)">Auto</button>
+      <div class="chart-workspace">
+        <div class="draw-bar" id="drawBar">
+          <button data-tool="pan" class="active" title="自由移動／縮放 (Esc)">✥<span>移動</span></button>
+          <button data-tool="hline" title="水平支撐／壓力線（附右側價格標籤）">―<span>水平線</span></button>
+          <button data-tool="trend" title="兩點趨勢線">╱<span>趨勢線</span></button>
+          <button data-tool="ray" title="向右無限延伸射線">↗<span>射線</span></button>
+          <button data-tool="rect" title="矩形區間框">▭<span>區間</span></button>
+          <button data-tool="measure" title="量尺（漲跌幅與天數）">⇅<span>量尺</span></button>
+          <div class="bar-sep"></div>
+          <div class="color-dots" id="drawColors" title="畫線顏色">
+            <button data-c="#ffffff" class="active" style="--c:#ffffff"></button>
+            <button data-c="#f0b90b" style="--c:#f0b90b"></button>
+            <button data-c="#0ecb81" style="--c:#0ecb81"></button>
+            <button data-c="#f6465d" style="--c:#f6465d"></button>
+            <button data-c="#38bdf8" style="--c:#38bdf8"></button>
+          </div>
+          <div class="bar-sep"></div>
+          <button id="btnUndo" title="復原上一筆 (Ctrl+Z)">↶<span>復原</span></button>
+          <button id="btnDelSel" title="刪除選取線條 (Delete)">⌫<span>刪線</span></button>
+          <button id="btnClearDraw" title="清除全部畫線">✕<span>全清</span></button>
+        </div>
+        <div class="chart-stage">
+          <div id="chart"></div>
+          <canvas id="drawCanvas"></canvas>
+          <div id="yAxisLeft" class="y-drag left" title="上下拖曳獨立調整左側億元軸｜點兩下重設"></div>
+          <div id="yAxisRight" class="y-drag right" title="上下拖曳縮放縱軸（柱狀圖同步）｜按住 Shift 拖曳平移｜點兩下重設"></div>
+          <div id="xAxisDrag" class="x-drag" title="左右拖曳拉伸／壓縮時間軸（仿 TradingView）｜點兩下重設"></div>
+          <div class="axis-tools">
+            <button id="btnLog" class="axis-btn" title="切換對數價格座標 (Log)">Log</button>
+            <button id="btnAuto" class="axis-btn active" title="恢復縱軸自動縮放 (Auto)">Auto</button>
+          </div>
         </div>
       </div>
     </section>

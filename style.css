@@ -33,22 +33,43 @@ select { background: #161a23; color: #d1d4dc; border: 1px solid #2a2f3b; border-
 .tabs.small button { padding: 5px 10px; font-size: 13px; }
 .tabs button.active { background: #2a2f3b; color: #fff; }
 .tabs button:hover:not(.active) { color: #fff; }
-.chart-stage { position: relative; width: 100%; height: 520px; }
+.chart-workspace { display: flex; gap: 8px; align-items: stretch; }
+.draw-bar { width: 52px; flex-shrink: 0; background: #0b0e14; border: 1px solid #1f2431; border-radius: 8px; padding: 6px 4px; display: flex; flex-direction: column; align-items: center; gap: 4px; user-select: none; }
+.draw-bar > button { width: 42px; padding: 5px 2px; background: none; border: 1px solid transparent; border-radius: 6px; color: #8c93a3; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 15px; line-height: 1.1; }
+.draw-bar > button span { font-size: 10px; line-height: 1.2; }
+.draw-bar > button:hover { background: #191e2b; color: #fff; }
+.draw-bar > button.active { background: rgba(240, 185, 11, 0.14); border-color: rgba(240, 185, 11, 0.55); color: #f0b90b; }
+.bar-sep { width: 28px; height: 1px; background: #1f2431; margin: 3px 0; }
+.color-dots { display: grid; grid-template-columns: repeat(2, 14px); gap: 5px; padding: 2px 0; justify-content: center; }
+.color-dots button { width: 14px; height: 14px; border-radius: 50%; border: 2px solid transparent; background: var(--c); cursor: pointer; padding: 0; }
+.color-dots button.active { border-color: #fff; box-shadow: 0 0 0 1px #0b0e14 inset; transform: scale(1.15); }
+.chart-stage { position: relative; flex: 1; min-width: 0; height: 560px; overflow: hidden; }
 #chart { width: 100%; height: 100%; }
+#drawCanvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
+#drawCanvas.drawing { pointer-events: auto; cursor: crosshair; }
 .y-drag { position: absolute; top: 36px; bottom: 80px; z-index: 5; cursor: ns-resize; user-select: none; touch-action: none; transition: background .15s; border-radius: 4px; }
 .y-drag.left { left: 0; width: 70px; }
-.y-drag.right { right: 0; width: 80px; }
+.y-drag.right { right: 0; width: 82px; }
 .y-drag.right:hover, .y-drag.right.dragging { background: rgba(240, 185, 11, 0.08); border-left: 1px dashed rgba(240, 185, 11, 0.45); }
 .y-drag.left:hover, .y-drag.left.dragging { background: rgba(255, 255, 255, 0.05); border-right: 1px dashed rgba(255, 255, 255, 0.25); }
+.x-drag { position: absolute; left: 70px; right: 82px; bottom: 48px; height: 30px; z-index: 5; cursor: ew-resize; user-select: none; touch-action: none; transition: background .15s; border-radius: 4px; }
+.x-drag:hover, .x-drag.dragging { background: rgba(240, 185, 11, 0.07); border-top: 1px dashed rgba(240, 185, 11, 0.4); }
 .axis-tools { position: absolute; right: 4px; bottom: 21px; z-index: 6; display: flex; gap: 4px; }
 .axis-btn { background: #0b0e14; color: #7d8394; border: 1px solid #2a2f3b; border-radius: 5px; padding: 2px 7px; font-size: 11px; font-weight: 600; cursor: pointer; line-height: 1.4; }
 .axis-btn:hover { color: #fff; border-color: #4a5266; }
 .axis-btn.active { color: #f0b90b; border-color: rgba(240, 185, 11, 0.55); background: rgba(240, 185, 11, 0.1); }
 .fs-btn { background: #0b0e14; color: #d1d4dc; border: 1px solid #2a2f3b; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; }
 .fs-btn:hover { background: #2a2f3b; color: #fff; }
-.panel.fullscreen { position: fixed; inset: 0; z-index: 9999; margin: 0; border-radius: 0; border: 0; display: flex; flex-direction: column; width: 100vw; height: 100vh; padding: 16px 20px; background: #0b0e14; }
-.panel.fullscreen .chart-stage { flex: 1; height: auto; min-height: 0; }
+.panel.fullscreen { position: fixed; inset: 0; z-index: 9999; margin: 0; border-radius: 0; border: 0; display: flex; flex-direction: column; width: 100vw; height: 100vh; padding: 14px 18px; background: #0b0e14; }
+.panel.fullscreen .chart-workspace { flex: 1; min-height: 0; }
+.panel.fullscreen .chart-stage { height: 100%; }
 body.no-scroll { overflow: hidden; }
+@media (max-width: 720px) {
+  .chart-workspace { flex-direction: column; }
+  .draw-bar { width: 100%; flex-direction: row; overflow-x: auto; justify-content: flex-start; padding: 6px 8px; }
+  .bar-sep { width: 1px; height: 24px; margin: 0 3px; }
+  .color-dots { display: flex; gap: 6px; }
+}
 
 .title-group { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 table.cg { font-size: 13px; font-weight: 600; }

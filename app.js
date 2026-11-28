@@ -36,9 +36,41 @@
       const a = map.get(k);
       a.fi += r.fi; a.it += r.it; a.dl += r.dl; a.ds += r.ds; a.dh += r.dh; a.tot += r.tot; a.n++;
       a.d = r.d;
-      if (r.ix != null) a.ix = r.ix; // 期末收盤
+      if (r.ix != null) a.ix = r.ix;
     }
     return [...map.values()];
+  }
+
+  // 產生未來時間留白（仿 TradingView，可自由把最新資料拖到畫面中央觀察與往未來畫線）
+  function generateFutureSlots(lastRow, period) {
+    const out = [];
+    if (period === 'day') {
+      const dt = new Date(lastRow.d + 'T00:00:00Z');
+      let count = 0;
+      while (count < 260) {
+        dt.setUTCDate(dt.getUTCDate() + 1);
+        const wd = dt.getUTCDay();
+        if (wd === 0 || wd === 6) continue;
+        const s = dt.toISOString().slice(0, 10);
+        out.push({ d: s, label: s, empty: true });
+        count++;
+      }
+    } else if (period === 'week') {
+      const dt = new Date(lastRow.label + 'T00:00:00Z');
+      for (let i = 0; i < 104; i++) {
+        dt.setUTCDate(dt.getUTCDate() + 7);
+        const s = dt.toISOString().slice(0, 10);
+        out.push({ d: s, label: s, empty: true });
+      }
+    } else {
+      const [y, m] = lastRow.label.split('-').map(Number);
+      for (let i = 1; i <= 36; i++) {
+        const dt = new Date(Date.UTC(y, m - 1 + i, 1));
+        const s = dt.toISOString().slice(0, 7);
+        out.push({ d: s + '-01', label: s, empty: true });
+      }
+    }
+    return out;
   }
 
   // ---- 狀態 ----
@@ -46,9 +78,8 @@
     { who: 'fi', period: 'day', tPeriod: 'day', unit: 'yi', range: 6, index: true, cum: false, color: 'intl', log: false },
     JSON.parse(localStorage.getItem('twse-inst-state') || '{}')
   );
-  // 手動縱軸範圍 (0 = 左側億元軸, 1 = 右側加權指數軸, 2 = 累計買賣超軸；null = Auto 自動)
-  const yBounds = { 0: null, 1: null, 2: null };
   const persist = () => localStorage.setItem('twse-inst-state', JSON.stringify(state));
+  const yBounds = { 0: null, 1: null, 2: null };
   const colors = () => (state.color === 'tw' ? { buy: '#f6465d', sell: '#0ecb81' } : { buy: '#0ecb81', sell: '#f6465d' });
   const f2 = (v) => (v > 0 ? '+' : '') + v.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const colorOf = (v) => (v > 0 ? colors().buy : v < 0 ? colors().sell : '#9aa0ad');
@@ -67,7 +98,6 @@
         const v = last - base, p = (v / base) * 100;
         return `<div class="row"><span>${t}</span><span style="color:${colorOf(v)}">${v > 0 ? '+' : ''}${v.toFixed(2)} (${p > 0 ? '+' : ''}${p.toFixed(2)}%)</span></div>`;
       };
-      const d1 = last - ixAt(1);
       return `<div class="card ix"><div class="name"><span>加權指數・${days.at(-1).d}</span></div>
         <div class="big" style="color:#f0b90b">${last.toLocaleString('zh-TW', { minimumFractionDigits: 2 })}</div>
         ${row('較前日', 1)}${row('近 20 日', 20)}${row('近 60 日', 60)}</div>`;
@@ -91,22 +121,26 @@
   }
 
   // ---- 圖表 ----
-  const chart = echarts.init($('#chart'), null, { renderer: 'canvas' });
-  window.addEventListener('resize', () => chart.resize());
-  let series = [];
+  const chartEl = $('#chart');
+  const chart = echarts.init(chartEl, null, { renderer: 'canvas' });
+  let realSeries = []; // 真實資料列
+  let paddedSeries = []; // 真實資料 + 未來空白區
 
   function labelFor(r) {
-    if (state.period === 'week') return r.label.slice(5).replace('-', '/') + ' 週';
+    if (state.period === 'week') return r.label.slice(0, 7).replace('-', '/') + ' W';
     return r.label;
   }
 
   function renderChart(keepZoom) {
-    series = aggregate(state.period);
+    realSeries = aggregate(state.period);
+    const future = generateFutureSlots(realSeries.at(-1), state.period);
+    paddedSeries = [...realSeries, ...future];
+
     const k = state.who;
     const c = colors();
     let acc = 0;
-    const cum = series.map((r) => +(acc += r[k]).toFixed(2));
-    const x = series.map(labelFor);
+    const cum = paddedSeries.map((r) => (r.empty ? null : +(acc += r[k]).toFixed(2)));
+    const x = paddedSeries.map(labelFor);
 
     let zoom = {};
     if (keepZoom) {
@@ -123,14 +157,16 @@
           textStyle: { color: '#9aa0ad' },
           data: ['買超', '賣超', ...(state.index ? ['加權指數'] : []), ...(state.cum ? ['累計買賣超'] : [])],
         },
-        grid: { left: 70, right: 80, top: 40, bottom: 80 },
+        grid: { left: 70, right: 82, top: 40, bottom: 80 },
         tooltip: {
           trigger: 'axis',
-          axisPointer: { type: 'cross', crossStyle: { color: '#555' } },
+          axisPointer: { type: 'cross', crossStyle: { color: '#4a5266' } },
           backgroundColor: '#1c2030', borderColor: '#2a2f3b', textStyle: { color: '#d1d4dc' },
           formatter: (ps) => {
+            if (!ps?.length) return '';
             const i = ps[0].dataIndex;
-            const r = series[i];
+            const r = paddedSeries[i];
+            if (!r || r.empty) return '';
             const title = state.period === 'day' ? r.d : `${r.from} ~ ${r.d}（${r.n} 日）`;
             let h = `<div style="min-width:210px"><b>${title}</b>`;
             const tipRow = (label, valHtml, bold) =>
@@ -139,7 +175,7 @@
               const v = r[kk];
               h += tipRow(nm, `<span style="color:${colorOf(v)}">${f2(v)} 億</span>`, kk === k);
             }
-            if (state.cum) h += tipRow(`累計(${WHO[k]})`, `<span style="color:${colorOf(cum[i])}">${f2(cum[i])} 億</span>`);
+            if (state.cum && cum[i] != null) h += tipRow(`累計(${WHO[k]})`, `<span style="color:${colorOf(cum[i])}">${f2(cum[i])} 億</span>`);
             if (r.ix != null) h += tipRow('加權指數', `<span style="color:#f0b90b">${r.ix.toLocaleString()}</span>`);
             return h + '</div>';
           },
@@ -170,18 +206,18 @@
           },
         ],
         dataZoom: [
-          { type: 'inside', ...zoom },
-          { type: 'slider', height: 24, bottom: 20, borderColor: '#2a2f3b', textStyle: { color: '#7d8394' },
+          { type: 'inside', minValueSpan: 8, zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false, ...zoom },
+          { type: 'slider', height: 24, bottom: 20, minValueSpan: 8, borderColor: '#2a2f3b', textStyle: { color: '#7d8394' },
             fillerColor: 'rgba(240,185,11,0.12)', dataBackground: { lineStyle: { color: '#3a4152' }, areaStyle: { color: '#1f2431' } }, ...zoom },
         ],
         series: [
           { name: '買超', type: 'bar', stack: 'v', large: true, barMaxWidth: 14, itemStyle: { color: c.buy },
-            data: series.map((r) => (r[k] > 0 ? +r[k].toFixed(2) : '-')) },
+            data: paddedSeries.map((r) => (!r.empty && r[k] > 0 ? +r[k].toFixed(2) : '-')) },
           { name: '賣超', type: 'bar', stack: 'v', large: true, barMaxWidth: 14, itemStyle: { color: c.sell },
-            data: series.map((r) => (r[k] < 0 ? +r[k].toFixed(2) : '-')) },
+            data: paddedSeries.map((r) => (!r.empty && r[k] < 0 ? +r[k].toFixed(2) : '-')) },
           ...(state.index ? [{ name: '加權指數', type: 'line', yAxisIndex: 1, showSymbol: false, smooth: false,
-            lineStyle: { color: '#f0b90b', width: 1.6 }, itemStyle: { color: '#f0b90b' }, connectNulls: true,
-            data: series.map((r) => r.ix) }] : []),
+            lineStyle: { color: '#f0b90b', width: 1.7 }, itemStyle: { color: '#f0b90b' }, connectNulls: true,
+            data: paddedSeries.map((r) => (r.empty ? null : r.ix)) }] : []),
           ...(state.cum ? [{ name: '累計買賣超', type: 'line', yAxisIndex: 2, showSymbol: false,
             lineStyle: { color: '#5b9cff', width: 1.6, type: 'dashed' }, itemStyle: { color: '#5b9cff' },
             data: cum }] : []),
@@ -190,16 +226,24 @@
       { notMerge: true }
     );
     renderTable();
+    requestAnimationFrame(renderDrawings);
   }
 
+  // 預設在右側自動保留 ~22% 未來留白空間，讓最新資料不會貼死右邊界
   function rangeZoom() {
-    if (!state.range || !series.length) return { start: 0, end: 100 };
-    const lastD = new Date(days.at(-1).d + 'T00:00:00Z');
-    lastD.setUTCMonth(lastD.getUTCMonth() - state.range);
-    const from = lastD.toISOString().slice(0, 10);
-    let idx = series.findIndex((r) => r.d >= from);
-    if (idx < 0) idx = 0;
-    return { startValue: idx, endValue: series.length - 1 };
+    if (!realSeries.length) return { start: 0, end: 100 };
+    const lastIdx = realSeries.length - 1;
+    let startIdx = 0;
+    if (state.range) {
+      const lastD = new Date(days.at(-1).d + 'T00:00:00Z');
+      lastD.setUTCMonth(lastD.getUTCMonth() - state.range);
+      const from = lastD.toISOString().slice(0, 10);
+      startIdx = realSeries.findIndex((r) => r.d >= from);
+      if (startIdx < 0) startIdx = 0;
+    }
+    const span = Math.max(12, lastIdx - startIdx);
+    const padRight = Math.min(paddedSeries.length - 1 - lastIdx, Math.max(4, Math.round(span * 0.24)));
+    return { startValue: startIdx, endValue: lastIdx + padRight };
   }
 
   // ---- 表格 (Coinglass 風格) ----
@@ -207,12 +251,11 @@
   function renderTable() {
     const rows = aggregate(state.tPeriod);
     const div = state.unit === 'bn' ? 10 : 1;
-    const suffix = state.unit === 'bn' ? '' : '';
     $('#tableUpdated').textContent = `更新時間：${new Date(DATA.updated).toLocaleString('zh-TW', { hour12: false })}　單位：${state.unit === 'bn' ? '十億元' : '億元'}`;
     const fmtV = (v) => {
       v = v / div;
       if (Math.abs(v) < 0.005) return '0';
-      return (v > 0 ? '+' : '') + v.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + suffix;
+      return (v > 0 ? '+' : '') + v.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     };
     const cell = (v) => `<td style="color:${colorOf(v)}">${fmtV(v)}</td>`;
     const keys = ['fi', 'it', 'ds', 'dh', 'dl', 'tot'];
@@ -223,7 +266,6 @@
     };
     const label = (r) => (state.tPeriod === 'day' ? r.d : state.tPeriod === 'month' ? r.label : `${r.from}<br/>${r.d}`);
 
-    // 漲跌：與前一期收盤比較
     const chg = rows.map((r, i) => (i > 0 && r.ix != null && rows[i - 1].ix != null ? r.ix - rows[i - 1].ix : null));
     const recent = rows.slice(-TABLE_ROWS).reverse();
     const recentChg = chg.slice(-TABLE_ROWS).reverse();
@@ -250,40 +292,12 @@
     $('#tbody').innerHTML = html;
   }
 
-  // ---- 控制項 ----
-  function activate(groupSel, attr, val) {
-    document.querySelectorAll(`${groupSel} button`).forEach((b) => b.classList.toggle('active', b.dataset[attr] == val));
-  }
-  function setWho(w) {
-    state.who = w; persist();
-    activate('#whoTabs', 'who', w);
-    renderCards(); renderChart(true);
-  }
-  document.querySelectorAll('#whoTabs button').forEach((b) => (b.onclick = () => setWho(b.dataset.who)));
-  document.querySelectorAll('#periodTabs button').forEach((b) => (b.onclick = () => {
-    state.period = b.dataset.p; persist(); activate('#periodTabs', 'p', state.period); renderChart(false);
-  }));
-  document.querySelectorAll('#rangeTabs button').forEach((b) => (b.onclick = () => {
-    state.range = +b.dataset.r; persist(); activate('#rangeTabs', 'r', state.range);
-    chart.dispatchAction({ type: 'dataZoom', ...rangeZoom() });
-  }));
-  $('#optIndex').onchange = (e) => { state.index = e.target.checked; persist(); renderChart(true); syncAxisUi(); };
-  $('#optCum').onchange = (e) => { state.cum = e.target.checked; persist(); renderChart(true); };
-  $('#optColor').onchange = (e) => { state.color = e.target.value; persist(); renderCards(); renderChart(true); };
-  document.querySelectorAll('#tPeriodTabs button').forEach((b) => (b.onclick = () => {
-    state.tPeriod = b.dataset.p; persist(); activate('#tPeriodTabs', 'p', state.tPeriod); renderTable();
-  }));
-  document.querySelectorAll('#unitTabs button').forEach((b) => (b.onclick = () => {
-    state.unit = b.dataset.u; persist(); activate('#unitTabs', 'u', state.unit); renderTable();
-  }));
-  activate('#tPeriodTabs', 'p', state.tPeriod);
-  activate('#unitTabs', 'u', state.unit);
-
-  // ---- TradingView 風格縱軸縮放／平移 ----
+  // ---- TradingView 風格縱軸／時間軸自由縮放與平移 ----
   const btnLog = $('#btnLog');
   const btnAuto = $('#btnAuto');
   const yAxisRightEl = $('#yAxisRight');
   const yAxisLeftEl = $('#yAxisLeft');
+  const xAxisDragEl = $('#xAxisDrag');
 
   function syncAxisUi() {
     const isAuto = !yBounds[0] && !yBounds[1] && !yBounds[2];
@@ -310,6 +324,7 @@
     ];
     chart.setOption({ yAxis: upd });
     syncAxisUi();
+    renderDrawings();
   }
 
   function scaleExtent(ext, factor, isLog) {
@@ -345,13 +360,12 @@
       e.preventDefault();
       el.setPointerCapture(e.pointerId);
       el.classList.add('dragging');
-      const syncAll = idx === 1; // 拖曳右側價格軸時，連同柱狀圖與累計線一起聯動縮放／移動；左側軸可單獨微調柱狀圖
       drag = {
         y0: e.clientY,
         ext0: getAxisExtent(0),
         ext1: state.index ? getAxisExtent(1) : null,
         ext2: state.cum ? getAxisExtent(2) : null,
-        syncAll,
+        syncAll: idx === 1,
         pan: e.shiftKey || e.button === 2,
         h: el.clientHeight,
       };
@@ -398,15 +412,312 @@
   bindYAxisControl(yAxisLeftEl, 0);
   bindYAxisControl(yAxisRightEl, 1);
 
-  // 在主圖區按住上下拖曳時，柱狀圖（左軸）＋加權指數（右軸）＋累計線一起同步上下移動（仿 TradingView）
-  const chartEl = $('#chart');
+  // 下方時間軸左右拖曳縮放（仿 TradingView 底部時間軸）
+  (() => {
+    let xDrag = null;
+    xAxisDragEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      xAxisDragEl.setPointerCapture(e.pointerId);
+      xAxisDragEl.classList.add('dragging');
+      const dz = chart.getOption()?.dataZoom?.[0] || { start: 0, end: 100 };
+      xDrag = { x0: e.clientX, start0: dz.start ?? 0, end0: dz.end ?? 100 };
+    });
+    xAxisDragEl.addEventListener('pointermove', (e) => {
+      if (!xDrag) return;
+      const dx = e.clientX - xDrag.x0;
+      // 往右拖拉寬（放大）、往左拖壓縮（看更長區間）
+      const factor = Math.exp(-dx * 0.004);
+      const mid = (xDrag.start0 + xDrag.end0) / 2;
+      const minSpan = (8 / Math.max(1, paddedSeries.length)) * 100;
+      const half = Math.max(minSpan / 2, Math.min(50, ((xDrag.end0 - xDrag.start0) / 2) * factor));
+      let s = mid - half, en = mid + half;
+      if (s < 0) { en -= s; s = 0; }
+      if (en > 100) { s = Math.max(0, s - (en - 100)); en = 100; }
+      chart.dispatchAction({ type: 'dataZoom', start: s, end: en });
+      renderDrawings();
+    });
+    const end = () => { xDrag = null; xAxisDragEl.classList.remove('dragging'); };
+    xAxisDragEl.addEventListener('pointerup', end);
+    xAxisDragEl.addEventListener('pointercancel', end);
+    xAxisDragEl.addEventListener('dblclick', () => {
+      chart.dispatchAction({ type: 'dataZoom', ...rangeZoom() });
+      renderDrawings();
+    });
+  })();
+
+  // ---- 畫圖工具系統（仿 TradingView，鎖定真實數據座標） ----
+  const drawCanvas = $('#drawCanvas');
+  const ctx = drawCanvas.getContext('2d');
+  let activeTool = 'pan'; // pan | hline | trend | ray | rect | measure
+  let drawColor = '#ffffff';
+  let draft = null; // 繪製中的第二點預覽
+  let selectedId = null;
+
+  const DRAW_KEY = 'sss-drawings-v1';
+  let drawings = [];
+  try { drawings = JSON.parse(localStorage.getItem(DRAW_KEY) || '[]'); } catch { drawings = []; }
+  const saveDrawings = () => localStorage.setItem(DRAW_KEY, JSON.stringify(drawings));
+  const currentDrawings = () => drawings.filter((d) => d.period === state.period);
+
+  function setTool(tool) {
+    activeTool = tool;
+    draft = null;
+    document.querySelectorAll('#drawBar button[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+    drawCanvas.classList.toggle('drawing', tool !== 'pan');
+    renderDrawings();
+  }
+
+  function resizeCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = drawCanvas.clientWidth;
+    const h = drawCanvas.clientHeight;
+    if (drawCanvas.width !== Math.round(w * dpr) || drawCanvas.height !== Math.round(h * dpr)) {
+      drawCanvas.width = Math.round(w * dpr);
+      drawCanvas.height = Math.round(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { w, h };
+  }
+
+  function yAxisForDraw() { return state.index ? 1 : 0; }
+
+  function dataToPx(pt, yIdx) {
+    try {
+      const p = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: yIdx }, [pt.x, pt.y]);
+      if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) return p;
+    } catch {}
+    return null;
+  }
+
+  function pxToData(px, py) {
+    const yIdx = yAxisForDraw();
+    try {
+      const p = chart.convertFromPixel({ xAxisIndex: 0, yAxisIndex: yIdx }, [px, py]);
+      if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) return { x: p[0], y: p[1], yIdx };
+    } catch {}
+    return null;
+  }
+
+  function drawPriceTag(y, val, bg, w, textColor = '#0b0e14') {
+    const txt = Math.round(val).toLocaleString();
+    ctx.font = '700 11px -apple-system, "Segoe UI", sans-serif';
+    const tw = ctx.measureText(txt).width + 12;
+    const tx = w - 80;
+    const th = 20;
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.roundRect(tx, y - th / 2, Math.max(tw, 62), th, 3);
+    ctx.fill();
+    ctx.fillStyle = textColor;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillText(txt, tx + 6, y + 0.5);
+  }
+
+  function renderOne(item, w, h, isDraft, isSel) {
+    const yIdx = item.yIdx ?? 1;
+    if (yIdx === 1 && !state.index) return;
+    const plotL = 70, plotR = w - 82, plotT = 40, plotB = h - 80;
+    const p1 = dataToPx(item.p1, yIdx);
+    const p2 = item.p2 ? dataToPx(item.p2, yIdx) : null;
+    if (!p1) return;
+
+    ctx.save();
+    // 繪圖區裁剪（線條不溢出座標軸外）
+    ctx.beginPath();
+    ctx.rect(plotL, plotT, plotR - plotL, plotB - plotT);
+    ctx.clip();
+
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = isSel ? 2.5 : 1.7;
+    if (isDraft) ctx.setLineDash([5, 4]);
+
+    if (item.type === 'hline') {
+      ctx.beginPath();
+      ctx.moveTo(plotL, p1[1]);
+      ctx.lineTo(plotR, p1[1]);
+      ctx.stroke();
+    } else if ((item.type === 'trend' || item.type === 'ray') && p2) {
+      let x2 = p2[0], y2 = p2[1];
+      if (item.type === 'ray') {
+        const dx = p2[0] - p1[0], dy = p2[1] - p1[1];
+        if (Math.hypot(dx, dy) > 2) {
+          const scale = 4000 / Math.hypot(dx, dy);
+          x2 = p1[0] + dx * scale;
+          y2 = p1[1] + dy * scale;
+        }
+      }
+      ctx.beginPath();
+      ctx.moveTo(p1[0], p1[1]);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      for (const pt of [p1, p2]) {
+        ctx.fillStyle = isSel ? '#f0b90b' : item.color;
+        ctx.beginPath();
+        ctx.arc(pt[0], pt[1], isSel ? 4.5 : 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (item.type === 'rect' && p2) {
+      const rx = Math.min(p1[0], p2[0]), ry = Math.min(p1[1], p2[1]);
+      const rw = Math.abs(p2[0] - p1[0]), rh = Math.abs(p2[1] - p1[1]);
+      ctx.fillStyle = item.color + '22';
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+    } else if (item.type === 'measure' && p2) {
+      const rx = Math.min(p1[0], p2[0]), ry = Math.min(p1[1], p2[1]);
+      const rw = Math.abs(p2[0] - p1[0]), rh = Math.abs(p2[1] - p1[1]);
+      const up = item.p2.y >= item.p1.y;
+      const col = up ? colors().buy : colors().sell;
+      ctx.fillStyle = col + '24';
+      ctx.strokeStyle = col;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+
+      const diff = item.p2.y - item.p1.y;
+      const pct = item.p1.y ? (diff / Math.abs(item.p1.y)) * 100 : 0;
+      const bars = Math.abs(Math.round(item.p2.x - item.p1.x));
+      const unitTxt = yIdx === 1 ? '點' : '億';
+      const label = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}${unitTxt} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)  |  ${bars} ${PERIOD[state.period]}`;
+      ctx.font = '600 12px -apple-system, "Segoe UI", sans-serif';
+      const bw = ctx.measureText(label).width + 18;
+      const bx = Math.max(plotL + 6, Math.min(plotR - bw - 6, (p1[0] + p2[0]) / 2 - bw / 2));
+      const by = up ? Math.max(plotT + 6, ry - 30) : Math.min(plotB - 30, ry + rh + 6);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, 24, 5);
+      ctx.fill();
+      ctx.fillStyle = '#0b0e14';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + bw / 2, by + 12.5);
+    }
+    ctx.restore();
+
+    // 水平線在右側價格軸畫上 TradingView 風格精準價格標籤
+    if (item.type === 'hline' && yIdx === 1 && p1[1] >= plotT && p1[1] <= plotB) {
+      drawPriceTag(p1[1], item.p1.y, item.color, w, item.color === '#f6465d' ? '#fff' : '#0b0e14');
+    }
+  }
+
+  function renderDrawings() {
+    const { w, h } = resizeCanvas();
+    ctx.clearRect(0, 0, w, h);
+
+    // 仿 TradingView 淡淡背景浮水印
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    ctx.font = '700 44px -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`TAIEX · ${WHO[state.who]} · ${PERIOD[state.period]}`, (70 + w - 82) / 2, (40 + h - 80) / 2);
+    ctx.restore();
+
+    // 右側最新收盤價標籤（仿 TradingView 即時價位條）
+    if (state.index && realSeries.length) {
+      const last = realSeries.at(-1);
+      if (last.ix != null) {
+        const lp = dataToPx({ x: realSeries.length - 1, y: last.ix }, 1);
+        if (lp && lp[1] >= 40 && lp[1] <= h - 80) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(240, 185, 11, 0.35)';
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(70, lp[1]);
+          ctx.lineTo(w - 82, lp[1]);
+          ctx.stroke();
+          ctx.restore();
+          drawPriceTag(lp[1], last.ix, '#f0b90b', w, '#0b0e14');
+        }
+      }
+    }
+
+    for (const item of currentDrawings()) {
+      renderOne(item, w, h, false, item.id === selectedId);
+    }
+    if (draft) renderOne(draft, w, h, true, false);
+  }
+
+  chart.on('dataZoom', renderDrawings);
+  chart.on('finished', renderDrawings);
+  window.addEventListener('resize', () => { chart.resize(); renderDrawings(); });
+
+  // 畫布滑鼠操作（畫線模式）
+  drawCanvas.addEventListener('pointerdown', (e) => {
+    if (activeTool === 'pan' || e.button !== 0) return;
+    const rect = drawCanvas.getBoundingClientRect();
+    const px = e.clientX - rect.left, py = e.clientY - rect.top;
+    if (px < 70 || px > rect.width - 82 || py < 40 || py > rect.height - 80) return;
+    const pt = pxToData(px, py);
+    if (!pt) return;
+
+    if (activeTool === 'hline') {
+      const item = { id: Date.now() + Math.random(), period: state.period, type: 'hline', color: drawColor, yIdx: pt.yIdx, p1: { x: pt.x, y: pt.y } };
+      drawings.push(item);
+      selectedId = item.id;
+      saveDrawings();
+      renderDrawings();
+      return;
+    }
+
+    if (!draft) {
+      draft = { id: Date.now() + Math.random(), period: state.period, type: activeTool, color: drawColor, yIdx: pt.yIdx, p1: { x: pt.x, y: pt.y }, p2: { x: pt.x, y: pt.y } };
+    } else {
+      draft.p2 = { x: pt.x, y: pt.y };
+      drawings.push(draft);
+      selectedId = draft.id;
+      draft = null;
+      saveDrawings();
+    }
+    renderDrawings();
+  });
+
+  drawCanvas.addEventListener('pointermove', (e) => {
+    if (!draft) return;
+    const rect = drawCanvas.getBoundingClientRect();
+    const pt = pxToData(e.clientX - rect.left, e.clientY - rect.top);
+    if (pt) {
+      draft.p2 = { x: pt.x, y: pt.y };
+      renderDrawings();
+    }
+  });
+
+  // 移動模式下：點選線條可選取（方便按 Delete 刪除），按住上下拖曳時柱狀圖＋指數＋線條一起移動
+  function hitTestDrawing(px, py) {
+    const { w, h } = { w: drawCanvas.clientWidth, h: drawCanvas.clientHeight };
+    const list = currentDrawings().slice().reverse();
+    for (const item of list) {
+      const yIdx = item.yIdx ?? 1;
+      const p1 = dataToPx(item.p1, yIdx);
+      const p2 = item.p2 ? dataToPx(item.p2, yIdx) : null;
+      if (!p1) continue;
+      if (item.type === 'hline' && Math.abs(py - p1[1]) < 8) return item.id;
+      if ((item.type === 'trend' || item.type === 'ray') && p2) {
+        const dx = p2[0] - p1[0], dy = p2[1] - p1[1], len2 = dx * dx + dy * dy;
+        if (len2 > 0) {
+          let t = ((px - p1[0]) * dx + (py - p1[1]) * dy) / len2;
+          t = item.type === 'ray' ? Math.max(0, t) : Math.max(0, Math.min(1, t));
+          if (Math.hypot(px - (p1[0] + t * dx), py - (p1[1] + t * dy)) < 9) return item.id;
+        }
+      }
+      if ((item.type === 'rect' || item.type === 'measure') && p2) {
+        const rx1 = Math.min(p1[0], p2[0]), rx2 = Math.max(p1[0], p2[0]);
+        const ry1 = Math.min(p1[1], p2[1]), ry2 = Math.max(p1[1], p2[1]);
+        if (px >= rx1 - 6 && px <= rx2 + 6 && py >= ry1 - 6 && py <= ry2 + 6) return item.id;
+      }
+    }
+    return null;
+  }
+
   let chartPan = null;
   chartEl.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || activeTool !== 'pan') return;
     const rect = chartEl.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    if (x < 70 || x > rect.width - 80 || y < 40 || y > rect.height - 80) return;
+    if (x < 70 || x > rect.width - 82 || y < 40 || y > rect.height - 80) return;
+    selectedId = hitTestDrawing(x, y);
+    renderDrawings();
     chartPan = {
       x0: e.clientX,
       y0: e.clientY,
@@ -422,8 +733,7 @@
     const dx = e.clientX - chartPan.x0;
     const dy = e.clientY - chartPan.y0;
     if (!chartPan.active) {
-      // Auto 模式下，有明顯縱向拖曳意圖即自動切換並一起移動
-      if (Math.abs(dy) < 10 || Math.abs(dy) < Math.abs(dx) * 0.8) return;
+      if (Math.abs(dy) < 8) return;
       chartPan.active = true;
     }
     if (Math.abs(dy) < 2) return;
@@ -435,6 +745,30 @@
   window.addEventListener('pointerup', () => { chartPan = null; });
   window.addEventListener('pointercancel', () => { chartPan = null; });
 
+  // 工具列事件
+  document.querySelectorAll('#drawBar button[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+  document.querySelectorAll('#drawColors button').forEach((b) => (b.onclick = () => {
+    drawColor = b.dataset.c;
+    document.querySelectorAll('#drawColors button').forEach((x) => x.classList.toggle('active', x === b));
+  }));
+  $('#btnUndo').onclick = () => {
+    for (let i = drawings.length - 1; i >= 0; i--) {
+      if (drawings[i].period === state.period) { drawings.splice(i, 1); break; }
+    }
+    saveDrawings(); renderDrawings();
+  };
+  $('#btnDelSel').onclick = () => {
+    if (!selectedId) return;
+    drawings = drawings.filter((d) => d.id !== selectedId);
+    selectedId = null;
+    saveDrawings(); renderDrawings();
+  };
+  $('#btnClearDraw').onclick = () => {
+    drawings = drawings.filter((d) => d.period !== state.period);
+    selectedId = null; draft = null;
+    saveDrawings(); renderDrawings();
+  };
+
   btnAuto.onclick = () => { yBounds[0] = null; yBounds[1] = null; yBounds[2] = null; applyYBounds(); };
   btnLog.onclick = () => {
     state.log = !state.log;
@@ -443,6 +777,38 @@
     renderChart(true);
     syncAxisUi();
   };
+
+  // ---- 其他控制項 ----
+  function activate(groupSel, attr, val) {
+    document.querySelectorAll(`${groupSel} button`).forEach((b) => b.classList.toggle('active', b.dataset[attr] == val));
+  }
+  function setWho(w) {
+    state.who = w; persist();
+    activate('#whoTabs', 'who', w);
+    renderCards(); renderChart(true);
+  }
+  document.querySelectorAll('#whoTabs button').forEach((b) => (b.onclick = () => setWho(b.dataset.who)));
+  document.querySelectorAll('#periodTabs button').forEach((b) => (b.onclick = () => {
+    state.period = b.dataset.p; draft = null; selectedId = null;
+    yBounds[0] = null; yBounds[1] = null; yBounds[2] = null;
+    persist(); activate('#periodTabs', 'p', state.period); renderChart(false); syncAxisUi();
+  }));
+  document.querySelectorAll('#rangeTabs button').forEach((b) => (b.onclick = () => {
+    state.range = +b.dataset.r; persist(); activate('#rangeTabs', 'r', state.range);
+    chart.dispatchAction({ type: 'dataZoom', ...rangeZoom() });
+    renderDrawings();
+  }));
+  $('#optIndex').onchange = (e) => { state.index = e.target.checked; persist(); renderChart(true); syncAxisUi(); };
+  $('#optCum').onchange = (e) => { state.cum = e.target.checked; persist(); renderChart(true); };
+  $('#optColor').onchange = (e) => { state.color = e.target.value; persist(); renderCards(); renderChart(true); };
+  document.querySelectorAll('#tPeriodTabs button').forEach((b) => (b.onclick = () => {
+    state.tPeriod = b.dataset.p; persist(); activate('#tPeriodTabs', 'p', state.tPeriod); renderTable();
+  }));
+  document.querySelectorAll('#unitTabs button').forEach((b) => (b.onclick = () => {
+    state.unit = b.dataset.u; persist(); activate('#unitTabs', 'u', state.unit); renderTable();
+  }));
+  activate('#tPeriodTabs', 'p', state.tPeriod);
+  activate('#unitTabs', 'u', state.unit);
 
   // ---- 全螢幕切換 ----
   const panel = $('#chartPanel');
@@ -453,8 +819,8 @@
     panel.classList.toggle('fullscreen', on);
     document.body.classList.toggle('no-scroll', on);
     fsBtn.textContent = on ? '✕ 退出全螢幕' : '⛶ 全螢幕';
-    requestAnimationFrame(() => chart.resize());
-    setTimeout(() => chart.resize(), 120);
+    requestAnimationFrame(() => { chart.resize(); renderDrawings(); });
+    setTimeout(() => { chart.resize(); renderDrawings(); }, 150);
   }
   fsBtn.onclick = async () => {
     if (!isFs) {
@@ -472,7 +838,16 @@
     else if (document.fullscreenElement === panel) applyFs(true);
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isFs) applyFs(false);
+    if (e.key === 'Escape') {
+      if (draft) { draft = null; renderDrawings(); }
+      else if (activeTool !== 'pan') setTool('pan');
+      else if (isFs) applyFs(false);
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+      drawings = drawings.filter((d) => d.id !== selectedId);
+      selectedId = null; saveDrawings(); renderDrawings();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      $('#btnUndo').click();
+    }
   });
 
   // 初始化
@@ -483,7 +858,6 @@
   activate('#periodTabs', 'p', state.period);
   activate('#rangeTabs', 'r', state.range);
   renderCards();
-  series = aggregate(state.period);
   renderChart(false);
   syncAxisUi();
 })();
