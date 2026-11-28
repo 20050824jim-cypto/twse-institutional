@@ -2,14 +2,16 @@ name: Daily Market & Macro Report (LINE)
 
 on:
   schedule:
-    # 台灣時間 (UTC+8) 週一～週五 早上 08:00（UTC 00:00）-> 盤前＋美股重點
+    # 台灣時間 (UTC+8) 週一～週五 早上 08:00（UTC 00:00）-> 盤前總經＋美股＋情勢總評
     - cron: '0 0 * * 1-5'
-    # 台灣時間 (UTC+8) 週一～週五 下午 16:30（UTC 08:30）-> 台股盤後＋三大法人籌碼
+    # 台灣時間 (UTC+8) 週一～週五 下午 16:30（UTC 08:30）-> 台股盤後＋籌碼＋總經情勢
     - cron: '30 8 * * 1-5'
+    # 突發大事巡邏（台灣時間 12:00 / 20:00 / 00:00 / 04:00）：僅在出現突發戰爭、關稅或劇烈波動時才推播，平常完全靜音
+    - cron: '0 4,12,16,20 * * 1-5'
   workflow_dispatch:
     inputs:
       mode:
-        description: '選擇報告模式 (all=完整雙合, morning=盤前, afternoon=盤後)'
+        description: '選擇報告模式 (all=完整情勢報告, morning=盤前, afternoon=盤後, alert=突發檢查)'
         required: true
         default: 'all'
         type: choice
@@ -17,6 +19,7 @@ on:
           - all
           - morning
           - afternoon
+          - alert
 
 jobs:
   send-report:
@@ -39,11 +42,13 @@ jobs:
             echo "report_mode=${{ github.event.inputs.mode }}" >> $GITHUB_OUTPUT
           elif [ "${{ github.event.schedule }}" = "0 0 * * 1-5" ]; then
             echo "report_mode=morning" >> $GITHUB_OUTPUT
-          else
+          elif [ "${{ github.event.schedule }}" = "30 8 * * 1-5" ]; then
             echo "report_mode=afternoon" >> $GITHUB_OUTPUT
+          else
+            echo "report_mode=alert" >> $GITHUB_OUTPUT
           fi
 
-      - name: Run Market Daily Report & Push LINE
+      - name: Run Market & Macro Intelligence Bot
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
