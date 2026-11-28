@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 """
-每日台美總經、大盤走勢與地緣情勢分析機器人 v2（單檔整合版｜零外部套件依賴）
+視覺化圖表＋LINE 互動卡片戰情室機器人 v3（單檔版）
 """
 from __future__ import annotations
 
 import argparse
 import csv
-import html
 import io
 import json
 import os
-import smtplib
 import ssl
 import threading
 import time
@@ -21,45 +19,40 @@ import xml.etree.ElementTree as ET
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from email.header import Header
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any
 
+TZ_TW = timezone(timedelta(hours=8))
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+}
+
 INDEX_SYMBOLS = [
-    ("^TWII", "台股加權", "tw"),
-    ("2330.TW", "台積電2330", "tw"),
-    ("^GSPC", "S&P 500", "us"),
-    ("^NDX", "那斯達克100", "us"),
-    ("^SOX", "費城半導體", "us"),
-    ("^DJI", "道瓊工業", "us"),
-    ("TSM", "台積電ADR", "us"),
+    ("^TWII", "台股加權"),
+    ("2330.TW", "台積電"),
+    ("^GSPC", "S&P 500"),
+    ("^NDX", "那斯達克100"),
+    ("^SOX", "費城半導體"),
+    ("TSM", "台積電ADR"),
 ]
 
 MACRO_MARKET_SYMBOLS = [
-    ("^VIX", "恐慌指數 VIX"),
-    ("DX-Y.NYB", "美元指數 DXY"),
+    ("^VIX", "VIX恐慌"),
+    ("DX-Y.NYB", "美元指數"),
     ("TWD=X", "美元/台幣"),
     ("GC=F", "黃金期貨"),
-    ("CL=F", "WTI 原油"),
+    ("CL=F", "WTI原油"),
 ]
 
-WAR_GEO_KEYWORDS = {
-    "開戰": 8, "空襲": 7, "飛彈": 7, "導彈": 7, "砲擊": 7, "轟炸": 7, "停火": 6,
-    "戰爭": 6, "軍事衝突": 7, "軍演": 6, "封鎖": 6, "核武": 7, "核威脅": 7,
-    "中東": 5, "伊朗": 5, "以色列": 5, "黎巴嫩": 5, "加薩": 5, "紅海": 6, "荷姆茲": 7,
-    "俄烏": 5, "烏克蘭": 5, "俄羅斯": 4, "普丁": 4, "北約": 5,
-    "台海": 6, "共軍": 6, "南海": 5, "朝鮮": 5, "北韓": 5,
-    "制裁": 5, "關稅": 6, "貿易戰": 6, "出口管制": 6, "晶片禁令": 6,
-}
-
-MACRO_NEWS_KEYWORDS = {
-    "Fed": 6, "聯準會": 6, "FOMC": 7, "鮑爾": 5, "升息": 6, "降息": 6,
-    "CPI": 6, "PCE": 6, "非農": 6, "失業率": 5, "衰退": 6, "通膨": 5,
-    "美債": 5, "殖利率": 5, "央行": 5, "景氣燈號": 6, "外銷訂單": 5, "GDP": 5,
-    "崩盤": 7, "熔斷": 8, "金融危機": 7,
-}
+WAR_REGIONS = [
+    ("中東", "#ef4444", ["中東", "伊朗", "以色列", "加薩", "黎巴嫩", "葉門", "紅海", "荷姆茲", "敘利亞"]),
+    ("俄烏", "#f97316", ["俄烏", "烏克蘭", "俄羅斯", "普丁", "澤倫斯基", "北約", "無人機"]),
+    ("台海/印太", "#eab308", ["台海", "共軍", "南海", "北韓", "朝鮮", "飛彈", "軍演", "解放軍"]),
+    ("關稅/制裁", "#a855f7", ["關稅", "貿易戰", "出口管制", "晶片禁令", "制裁", "川普", "特朗普"]),
+    ("戰事/地緣", "#dc2626", ["戰爭", "開戰", "空襲", "轟炸", "砲擊", "停火", "軍事", "衝突", "核武"]),
+]
 
 BREAKING_ALERT_KEYWORDS = [
     "開戰", "空襲", "飛彈", "導彈", "轟炸", "核武", "荷姆茲", "封鎖台海",
@@ -68,16 +61,8 @@ BREAKING_ALERT_KEYWORDS = [
 
 NOISE_KEYWORDS = [
     "抽獎", "促銷", "優惠", "開箱", "星座", "美食", "旅遊", "頭獎", "今彩", "樂透",
-    "威力彩", "大樂透", "法說", "買進評級", "買入評級", "杜金龍", "這幾檔", "飆股",
-    "存股", "高股息", "汽柴油", "選舉", "市長", "議員", "縣長", "投票", "罷免",
+    "威力彩", "大樂透", "杜金龍", "這幾檔", "飆股", "汽柴油", "市長", "議員", "縣長", "罷免",
 ]
-
-MAX_NEWS_TOTAL = 3
-TZ_TW = timezone(timedelta(hours=8))
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
-}
 
 
 def _ssl_context(verify: bool = True) -> ssl.SSLContext:
@@ -106,82 +91,82 @@ def _to_float(val: Any) -> float | None:
         return None
 
 
-def fetch_yahoo_trend(symbol: str, label: str, group: str = "") -> dict[str, Any]:
+def fetch_yahoo_series(symbol: str, label: str) -> dict[str, Any]:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=6mo&interval=1d"
     try:
         data = json.loads(_http_get(url, timeout=8).decode("utf-8"))
         res = data["chart"]["result"][0]
         meta = res["meta"]
-        timestamps = res.get("timestamp", [])
+        ts_list = res.get("timestamp", [])
         closes_raw = res["indicators"]["quote"][0].get("close", [])
-        valid_pairs = [(ts, c) for ts, c in zip(timestamps, closes_raw) if c is not None]
-        closes = [c for _, c in valid_pairs]
+        pairs = [(ts, c) for ts, c in zip(ts_list, closes_raw) if c is not None]
+        dates = [datetime.fromtimestamp(ts, tz=TZ_TW).strftime("%m/%d") for ts, _ in pairs]
+        closes = [c for _, c in pairs]
 
         price = meta.get("regularMarketPrice")
         if price is None and closes:
             price = closes[-1]
 
-        mkt_ts = meta.get("regularMarketTime")
+        mkt_ts = meta.get("regularMarketTime") or 0
         prev_close = meta.get("previousClose")
-        if prev_close is None and len(valid_pairs) >= 2:
-            last_ts, last_close = valid_pairs[-1]
+        if prev_close is None and len(pairs) >= 2:
+            last_ts, last_close = pairs[-1]
             same_day = bool(mkt_ts and abs(mkt_ts - last_ts) < 20 * 3600)
             same_val = bool(price is not None and abs(last_close - price) <= max(abs(price) * 1e-4, 0.01))
-            prev_close = valid_pairs[-2][1] if (same_day or same_val) else last_close
+            prev_close = pairs[-2][1] if (same_day or same_val) else last_close
         if prev_close is None:
             prev_close = meta.get("chartPreviousClose")
 
         pct_1d = ((price - prev_close) / prev_close * 100.0) if (price is not None and prev_close) else None
         pct_5d = ((price - closes[-6]) / closes[-6] * 100.0) if (price is not None and len(closes) >= 6) else None
-        ma20 = (sum(closes[-20:]) / 20.0) if len(closes) >= 20 else None
-        ma60 = (sum(closes[-60:]) / 60.0) if len(closes) >= 60 else None
+        ma20_series = [sum(closes[max(0, i - 19): i + 1]) / len(closes[max(0, i - 19): i + 1]) for i in range(len(closes))]
+        ma60_series = [sum(closes[max(0, i - 59): i + 1]) / len(closes[max(0, i - 59): i + 1]) for i in range(len(closes))]
+        ma20 = ma20_series[-1] if len(closes) >= 20 else None
+        ma60 = ma60_series[-1] if len(closes) >= 60 else None
         bias_20 = ((price - ma20) / ma20 * 100.0) if (price is not None and ma20) else None
         bias_60 = ((price - ma60) / ma60 * 100.0) if (price is not None and ma60) else None
         high_6m = max(closes) if closes else None
-        drawdown_6m = ((price - high_6m) / high_6m * 100.0) if (price is not None and high_6m) else None
+        dd_6m = ((price - high_6m) / high_6m * 100.0) if (price is not None and high_6m) else None
 
-        trend_tag = ""
-        if price is not None and ma20 and ma60:
-            if price >= ma20 and ma20 >= ma60:
-                trend_tag = "多頭排列"
-            elif price >= ma20 and price < ma60:
-                trend_tag = "季線下反彈"
-            elif price >= ma60 and price < ma20:
-                trend_tag = "月線下整理"
-            else:
-                trend_tag = "月季線下方偏弱"
-
-        trade_date = datetime.fromtimestamp(mkt_ts, tz=TZ_TW).strftime("%m/%d") if mkt_ts else ""
         return {
-            "symbol": symbol, "label": label, "group": group, "price": price,
+            "symbol": symbol, "label": label, "price": price,
             "pct_1d": pct_1d, "pct_5d": pct_5d, "bias_20": bias_20, "bias_60": bias_60,
-            "drawdown_6m": drawdown_6m, "trend_tag": trend_tag, "date": trade_date,
-            "mkt_ts": mkt_ts or 0, "ok": price is not None,
+            "dd_6m": dd_6m, "dates": dates, "closes": closes,
+            "ma20_series": ma20_series, "ma60_series": ma60_series,
+            "mkt_ts": mkt_ts, "ok": price is not None and len(closes) >= 5,
         }
     except Exception as exc:
-        return {"symbol": symbol, "label": label, "group": group, "ok": False, "error": str(exc)}
+        return {"symbol": symbol, "label": label, "ok": False, "error": str(exc)}
 
 
 def fetch_all_markets() -> dict[str, list[dict[str, Any]]]:
-    idx_res, macro_res = [], []
     with ThreadPoolExecutor(max_workers=12) as ex:
-        f_idx = [ex.submit(fetch_yahoo_trend, s, l, g) for s, l, g in INDEX_SYMBOLS]
-        f_mac = [ex.submit(fetch_yahoo_trend, s, l, "macro") for s, l in MACRO_MARKET_SYMBOLS]
-        idx_res = [f.result() for f in f_idx]
-        macro_res = [f.result() for f in f_mac]
-    return {"indices": idx_res, "macro_assets": macro_res}
+        f_idx = [ex.submit(fetch_yahoo_series, s, l) for s, l in INDEX_SYMBOLS]
+        f_mac = [ex.submit(fetch_yahoo_series, s, l) for s, l in MACRO_MARKET_SYMBOLS]
+        return {"indices": [f.result() for f in f_idx], "macro_assets": [f.result() for f in f_mac]}
 
 
 def fetch_twse_chips() -> dict[str, Any]:
-    result: dict[str, Any] = {"ok": False, "institutional": [], "margin": {}, "market_turnover_bn": None}
+    result: dict[str, Any] = {"ok": False, "institutional": {}, "margin": {}, "turnover_bn": None}
     try:
         d = json.loads(_http_get("https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json", timeout=5, verify=False).decode("utf-8"))
         if d.get("stat") == "OK" and d.get("data"):
             result["date"] = d.get("date", "")
             for row in d["data"]:
                 diff = _to_float(row[3])
-                if diff is not None:
-                    result["institutional"].append({"name": row[0].strip(), "diff_bn": round(diff / 1e8, 2)})
+                if diff is None:
+                    continue
+                name, bn = row[0].strip(), round(diff / 1e8, 1)
+                if "外資及陸資(不含" in name:
+                    result["institutional"]["foreign"] = bn
+                elif name == "投信":
+                    result["institutional"]["trust"] = bn
+                elif "自營商(自行" in name:
+                    result["institutional"]["dealer_self"] = bn
+                elif "自營商(避險" in name:
+                    result["institutional"]["dealer_hedge"] = bn
+                elif name == "合計":
+                    result["institutional"]["total"] = bn
             result["ok"] = True
     except Exception:
         return result
@@ -194,18 +179,15 @@ def fetch_twse_chips() -> dict[str, Any]:
                 if row and "融資金額" in str(row[0]):
                     p, c = _to_float(row[4]), _to_float(row[5])
                     if p is not None and c is not None:
-                        result["margin"]["margin_balance_bn"] = round(c / 1e5, 2)
-                        result["margin"]["margin_diff_bn"] = round((c - p) / 1e5, 2)
+                        result["margin"] = {"bal_bn": round(c / 1e5, 1), "diff_bn": round((c - p) / 1e5, 1)}
     except Exception:
         pass
 
     time.sleep(0.8)
     try:
         rows = json.loads(_http_get("https://openapi.twse.com.tw/v1/exchangeReport/FMTQIK", timeout=5, verify=False).decode("utf-8"))
-        if rows:
-            tv = _to_float(rows[-1].get("TradeValue"))
-            if tv:
-                result["market_turnover_bn"] = round(tv / 1e8, 2)
+        if rows and (tv := _to_float(rows[-1].get("TradeValue"))):
+            result["turnover_bn"] = round(tv / 1e8, 0)
     except Exception:
         pass
     return result
@@ -216,22 +198,18 @@ def fetch_taifex() -> dict[str, Any]:
     try:
         rows = json.loads(_http_get("https://openapi.taifex.com.tw/v1/MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate", timeout=10, verify=False).decode("utf-8"))
         for r in rows:
-            if r.get("ContractCode") == "臺股期貨":
-                net_oi, net_vol = _to_float(r.get("OpenInterest(Net)")), _to_float(r.get("TradingVolume(Net)"))
-                if net_oi is not None:
-                    result["date"] = r.get("Date", "")
-                    result["tx_oi"][r.get("Item", "")] = {"net_oi": int(net_oi), "net_vol": int(net_vol or 0)}
-                    result["ok"] = True
+            if r.get("ContractCode") == "臺股期貨" and (oi := _to_float(r.get("OpenInterest(Net)"))) is not None:
+                result["date"] = r.get("Date", "")
+                result["tx_oi"][r.get("Item", "")] = {"net_oi": int(oi), "net_vol": int(_to_float(r.get("TradingVolume(Net)")) or 0)}
+                result["ok"] = True
     except Exception:
         pass
     try:
         rows = json.loads(_http_get("https://openapi.taifex.com.tw/v1/PutCallRatio", timeout=10, verify=False).decode("utf-8"))
         if rows:
-            prev = rows[1] if len(rows) > 1 else {}
             result["pcr"] = {
-                "date": rows[0].get("Date", ""),
                 "oi_ratio": _to_float(rows[0].get("PutCallOIRatio%")),
-                "prev_oi_ratio": _to_float(prev.get("PutCallOIRatio%")),
+                "prev_oi_ratio": _to_float(rows[1].get("PutCallOIRatio%")) if len(rows) > 1 else None,
             }
             result["ok"] = True
     except Exception:
@@ -239,14 +217,14 @@ def fetch_taifex() -> dict[str, Any]:
     return result
 
 
-def _count_streak(values: list[float], direction: str) -> int:
-    streak = 0
-    for i in range(len(values) - 1, 0, -1):
-        if (direction == "up" and values[i] > values[i - 1]) or (direction == "down" and values[i] < values[i - 1]):
-            streak += 1
+def _count_streak(vals: list[float], direction: str) -> int:
+    s = 0
+    for i in range(len(vals) - 1, 0, -1):
+        if (direction == "up" and vals[i] > vals[i - 1]) or (direction == "down" and vals[i] < vals[i - 1]):
+            s += 1
         else:
             break
-    return streak
+    return s
 
 
 def _calc_yoy(rows: list[dict[str, str]], col: str) -> dict[str, Any] | None:
@@ -260,13 +238,11 @@ def _calc_yoy(rows: list[dict[str, str]], col: str) -> dict[str, Any] | None:
         return None
     ym, val = ordered[-1]
     prev = by_ym.get(f"{int(ym[:4]) - 1}{ym[4:]}")
-    if not prev:
-        return None
-    return {"ym": f"{ym[:4]}-{ym[4:]}", "yoy_pct": round((val / prev - 1.0) * 100.0, 1)}
+    return {"ym": f"{ym[:4]}-{ym[4:]}", "yoy": round((val / prev - 1.0) * 100.0, 1)} if prev else None
 
 
 def fetch_taiwan_macro() -> dict[str, Any]:
-    result: dict[str, Any] = {"ok": False}
+    result: dict[str, Any] = {"ok": False, "cycle_hist": [], "pmi_hist": []}
     try:
         meta = json.loads(_http_get("https://data.gov.tw/api/v2/rest/dataset/6099", timeout=10, verify=False).decode("utf-8"))
         zf = zipfile.ZipFile(io.BytesIO(_http_get(meta["result"]["distribution"][0]["resourceDownloadUrl"], timeout=15, verify=False)))
@@ -276,49 +252,50 @@ def fetch_taiwan_macro() -> dict[str, Any]:
 
         main_rows = [r for r in read_csv("景氣指標與燈號.csv") if _to_float(r.get("景氣對策信號綜合分數")) is not None]
         if main_rows:
-            latest, prev = main_rows[-1], (main_rows[-2] if len(main_rows) >= 2 else {})
-            ym, sig = latest["Date"].strip(), latest["景氣對策信號"].strip()
+            hist = []
+            for r in main_rows[-18:]:
+                ym = r["Date"].strip()
+                l, g = _to_float(r.get("領先指標不含趨勢指數")), _to_float(r.get("落後指標不含趨勢指數"))
+                hist.append({
+                    "ym": f"{ym[2:4]}/{ym[4:]}", "full_ym": f"{ym[:4]}-{ym[4:]}",
+                    "score": int(float(r["景氣對策信號綜合分數"])), "signal": r["景氣對策信號"].strip(),
+                    "ratio": round(l / g * 100.0, 2) if (l and g) else None,
+                })
+            result["cycle_hist"] = hist
+            sig = main_rows[-1]["景氣對策信號"].strip()
             streak = 0
             for r in reversed(main_rows):
                 if r["景氣對策信號"].strip() == sig:
                     streak += 1
                 else:
                     break
-            leads = [v for r in main_rows if (v := _to_float(r.get("領先指標不含趨勢指數"))) is not None]
-            coincs = [v for r in main_rows if (v := _to_float(r.get("同時指標不含趨勢指數"))) is not None]
-            ratios = [round(l / g * 100.0, 2) for r in main_rows if (l := _to_float(r.get("領先指標不含趨勢指數"))) and (g := _to_float(r.get("落後指標不含趨勢指數")))]
-            score = int(float(latest["景氣對策信號綜合分數"]))
-            prev_score = int(float(prev["景氣對策信號綜合分數"])) if prev else score
+            ratios_all = [round(l / g * 100.0, 2) for r in main_rows if (l := _to_float(r.get("領先指標不含趨勢指數"))) and (g := _to_float(r.get("落後指標不含趨勢指數")))]
             result["cycle"] = {
-                "ym": f"{ym[:4]}-{ym[4:]}", "score": score, "score_diff": score - prev_score,
-                "signal": sig, "signal_streak": streak,
-                "leading": round(leads[-1], 2) if leads else None,
-                "coincident": round(coincs[-1], 2) if coincs else None,
-                "lead_lag_ratio": ratios[-1] if ratios else None,
-                "lead_lag_down": _count_streak(ratios, "down") if ratios else 0,
-                "lead_lag_up": _count_streak(ratios, "up") if ratios else 0,
+                "ym": hist[-1]["full_ym"], "score": hist[-1]["score"], "signal": sig, "streak": streak,
+                "ratio": ratios_all[-1] if ratios_all else None,
+                "ratio_down": _count_streak(ratios_all, "down") if ratios_all else 0,
             }
             result["ok"] = True
 
         lead_c = read_csv("領先指標構成項目.csv")
-        if s := _calc_yoy(lead_c, "名目半導體設備進口(新臺幣百萬元)"):
-            result["semi_equip_import"] = s
-        if m1b := _calc_yoy(lead_c, "貨幣總計數M1B(百萬元)"):
-            result["m1b_yoy"] = m1b
-        eo = [(r["Date"].strip(), v) for r in lead_c if (v := _to_float(r.get("外銷訂單動向指數(以家數計)"))) is not None]
+        if v := _calc_yoy(lead_c, "名目半導體設備進口(新臺幣百萬元)"):
+            result["semi_imp"] = v
+        if v := _calc_yoy(lead_c, "貨幣總計數M1B(百萬元)"):
+            result["m1b"] = v
+        eo = [_to_float(r.get("外銷訂單動向指數(以家數計)")) for r in lead_c if _to_float(r.get("外銷訂單動向指數(以家數計)")) is not None]
         if eo:
-            result["export_order_idx"] = {"ym": f"{eo[-1][0][:4]}-{eo[-1][0][4:]}", "value": round(eo[-1][1], 1)}
+            result["export_order"] = round(eo[-1], 1)
 
         coinc_c = read_csv("同時指標構成項目.csv")
-        if e := _calc_yoy(coinc_c, "海關出口值(十億元)"):
-            result["customs_export"] = e
-        if ipi := _calc_yoy(coinc_c, "工業生產指數(Index2021=100)"):
-            result["industrial_prod"] = ipi
+        if v := _calc_yoy(coinc_c, "海關出口值(十億元)"):
+            result["export"] = v
+        if v := _calc_yoy(coinc_c, "工業生產指數(Index2021=100)"):
+            result["ipi"] = v
 
         lag_c = read_csv("落後指標構成項目.csv")
-        un = [(r["Date"].strip(), v) for r in lag_c if (v := _to_float(r.get("失業率(%)"))) is not None]
+        un = [_to_float(r.get("失業率(%)")) for r in lag_c if _to_float(r.get("失業率(%)")) is not None]
         if un:
-            result["unemployment"] = {"ym": f"{un[-1][0][:4]}-{un[-1][0][4:]}", "value": round(un[-1][1], 2)}
+            result["unemp"] = round(un[-1], 2)
     except Exception:
         pass
 
@@ -327,14 +304,8 @@ def fetch_taiwan_macro() -> dict[str, Any]:
         text = _http_get(meta["result"]["distribution"][0]["resourceDownloadUrl"], timeout=10, verify=False).decode("utf-8-sig", errors="replace")
         rows = [r for r in csv.DictReader(io.StringIO(text)) if _to_float(r.get("PMI")) is not None]
         if rows:
-            latest, prev = rows[-1], (rows[-2] if len(rows) >= 2 else {})
-            pmi, ppmi = _to_float(latest.get("PMI")), _to_float(prev.get("PMI"))
-            ym = latest["Date"].strip()
-            result["pmi"] = {
-                "ym": f"{ym[:4]}-{ym[4:]}", "pmi": pmi,
-                "pmi_diff": round(pmi - ppmi, 1) if (pmi is not None and ppmi is not None) else None,
-                "nmi": _to_float(latest.get("NMI")),
-            }
+            result["pmi_hist"] = [{"ym": f"{r['Date'].strip()[2:4]}/{r['Date'].strip()[4:]}", "pmi": _to_float(r.get("PMI")), "nmi": _to_float(r.get("NMI"))} for r in rows[-18:]]
+            result["pmi"] = result["pmi_hist"][-1]
             result["ok"] = True
     except Exception:
         pass
@@ -342,7 +313,7 @@ def fetch_taiwan_macro() -> dict[str, Any]:
 
 
 def fetch_us_macro() -> dict[str, Any]:
-    result: dict[str, Any] = {"ok": False, "treasury": {}, "rates": {}, "bls": {}, "bea": {}}
+    result: dict[str, Any] = {"ok": False, "treasury_hist": [], "treasury": {}, "rates": {}, "bls": {}, "bea": {}}
     yr_now = datetime.now(tz=TZ_TW).year
 
     for yr in (yr_now, yr_now - 1):
@@ -350,46 +321,38 @@ def fetch_us_macro() -> dict[str, Any]:
             url = f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{yr}/all?type=daily_treasury_yield_curve&field_tdr_date_value={yr}&page&_format=csv"
             rows = list(csv.DictReader(io.StringIO(_http_get(url, timeout=10).decode("utf-8-sig", errors="replace"))))
             if rows:
-                lat, prv1 = rows[0], (rows[1] if len(rows) > 1 else {})
-                prv5 = rows[5] if len(rows) > 5 else prv1
-                y3m, y2, y10, y30 = _to_float(lat.get("3 Mo")), _to_float(lat.get("2 Yr")), _to_float(lat.get("10 Yr")), _to_float(lat.get("30 Yr"))
-                p10_1d, p10_5d = _to_float(prv1.get("10 Yr")), _to_float(prv5.get("10 Yr"))
+                hist = []
+                for r in reversed(rows[:120]):
+                    y2, y10 = _to_float(r.get("2 Yr")), _to_float(r.get("10 Yr"))
+                    if y2 is not None and y10 is not None:
+                        parts = r.get("Date", "").split("/")
+                        hist.append({"date": f"{parts[0]}/{parts[1]}" if len(parts) >= 2 else r.get("Date", ""), "y2": y2, "y10": y10})
+                result["treasury_hist"] = hist
+                lat, prv = rows[0], (rows[1] if len(rows) > 1 else {})
+                y2, y10, y30, p10 = _to_float(lat.get("2 Yr")), _to_float(lat.get("10 Yr")), _to_float(lat.get("30 Yr")), _to_float(prv.get("10 Yr"))
                 result["treasury"] = {
-                    "date": lat.get("Date", ""), "y3m": y3m, "y2": y2, "y10": y10, "y30": y30,
-                    "y10_1d_bps": round((y10 - p10_1d) * 100, 1) if (y10 is not None and p10_1d is not None) else None,
-                    "y10_5d_bps": round((y10 - p10_5d) * 100, 1) if (y10 is not None and p10_5d is not None) else None,
+                    "date": lat.get("Date", ""), "y2": y2, "y10": y10, "y30": y30,
+                    "y10_bps": round((y10 - p10) * 100, 1) if (y10 is not None and p10 is not None) else None,
                     "spread_10_2": round(y10 - y2, 2) if (y10 is not None and y2 is not None) else None,
-                    "spread_10_3m": round(y10 - y3m, 2) if (y10 is not None and y3m is not None) else None,
                 }
                 result["ok"] = True
                 break
         except Exception:
             pass
 
-    for k, url in [
-        ("effr", "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/2.json"),
-        ("sofr", "https://markets.newyorkfed.org/api/rates/secured/sofr/last/2.json"),
-    ]:
-        try:
-            d = json.loads(_http_get(url, timeout=8).decode("utf-8"))
-            if d.get("refRates"):
-                result["rates"][k] = {"date": d["refRates"][0].get("effectiveDate", ""), "rate": d["refRates"][0].get("percentRate")}
-                result["ok"] = True
-        except Exception:
-            pass
+    try:
+        d = json.loads(_http_get("https://markets.newyorkfed.org/api/rates/unsecured/effr/last/2.json", timeout=8).decode("utf-8"))
+        if d.get("refRates"):
+            result["rates"]["effr"] = d["refRates"][0].get("percentRate")
+            result["ok"] = True
+    except Exception:
+        pass
 
     try:
-        payload = json.dumps({
-            "seriesid": ["CUSR0000SA0", "CUSR0000SA0L1E", "LNS14000000", "CES0000000001"],
-            "startyear": str(yr_now - 1), "endyear": str(yr_now),
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            "https://api.bls.gov/publicAPI/v2/timeseries/data/", data=payload,
-            headers={"Content-Type": "application/json", "User-Agent": HEADERS["User-Agent"]}, method="POST",
-        )
+        payload = json.dumps({"seriesid": ["CUSR0000SA0", "CUSR0000SA0L1E", "LNS14000000", "CES0000000001"], "startyear": str(yr_now - 1), "endyear": str(yr_now)}).encode("utf-8")
+        req = urllib.request.Request("https://api.bls.gov/publicAPI/v2/timeseries/data/", data=payload, headers={"Content-Type": "application/json", "User-Agent": HEADERS["User-Agent"]}, method="POST")
         with urllib.request.urlopen(req, timeout=10, context=_ssl_context(True)) as resp:
             bls = json.loads(resp.read().decode("utf-8"))
-
         if bls.get("status") == "REQUEST_SUCCEEDED":
             for s in bls.get("Results", {}).get("series", []):
                 sid = s["seriesID"]
@@ -398,28 +361,24 @@ def fetch_us_macro() -> dict[str, Any]:
                     continue
                 by_ym = {f"{y}-{m}": v for y, m, v in pts}
                 lat_y, lat_m, lat_v = pts[0]
-                lat_ym, prev_m_v = f"{lat_y}-{lat_m}", (pts[1][2] if len(pts) > 1 else None)
+                prev_m_v = pts[1][2] if len(pts) > 1 else None
 
-                def latest_yoy() -> tuple[str, float, float | None] | None:
-                    for idx, (y, m, v) in enumerate(pts):
-                        py = by_ym.get(f"{int(y) - 1}-{m}")
-                        if py:
-                            mom = round((v / pts[idx + 1][2] - 1.0) * 100.0, 2) if idx + 1 < len(pts) else None
-                            return (f"{y}-{m}", round((v / py - 1.0) * 100.0, 2), mom)
+                def latest_yoy() -> tuple[str, float] | None:
+                    for y, m, v in pts:
+                        if py := by_ym.get(f"{int(y) - 1}-{m}"):
+                            return (f"{y}-{m}", round((v / py - 1.0) * 100.0, 2))
                     return None
 
                 if sid == "CUSR0000SA0":
-                    if yoy_info := latest_yoy():
-                        ym_yoy, yoy_v, mom_v = yoy_info
-                        latest_mom = round((lat_v / prev_m_v - 1.0) * 100.0, 2) if prev_m_v else mom_v
-                        result["bls"]["cpi_yoy"] = {"ym": ym_yoy, "yoy": yoy_v, "mom": latest_mom}
+                    if yi := latest_yoy():
+                        result["bls"]["cpi"] = {"ym": yi[0], "yoy": yi[1]}
                 elif sid == "CUSR0000SA0L1E":
-                    if yoy_info := latest_yoy():
-                        result["bls"]["core_cpi_yoy"] = {"ym": yoy_info[0], "yoy": yoy_info[1]}
+                    if yi := latest_yoy():
+                        result["bls"]["core_cpi"] = {"ym": yi[0], "yoy": yi[1]}
                 elif sid == "LNS14000000":
-                    result["bls"]["unemployment"] = {"ym": lat_ym, "value": lat_v, "prev": prev_m_v}
+                    result["bls"]["unemp"] = {"ym": f"{lat_y}-{lat_m}", "val": lat_v}
                 elif sid == "CES0000000001" and prev_m_v is not None:
-                    result["bls"]["nonfarm_k"] = {"ym": lat_ym, "diff_k": round(lat_v - prev_m_v, 0)}
+                    result["bls"]["nonfarm_k"] = {"ym": f"{lat_y}-{lat_m}", "diff": round(lat_v - prev_m_v, 0)}
             result["ok"] = True
     except Exception:
         pass
@@ -429,8 +388,7 @@ def fetch_us_macro() -> dict[str, Any]:
         doc = d["series"]["docs"][0]
         pairs = [(p, v) for p, v in zip(doc["period"], doc["value"]) if isinstance(v, (int, float))]
         if pairs:
-            result["bea"]["gdp_qoq"] = {"period": pairs[-1][0], "value": round(pairs[-1][1], 1)}
-            result["ok"] = True
+            result["bea"]["gdp"] = {"period": pairs[-1][0], "val": round(pairs[-1][1], 1)}
     except Exception:
         pass
 
@@ -441,107 +399,122 @@ def fetch_us_macro() -> dict[str, Any]:
         by_ym = dict(pairs)
         if pairs:
             ym, val = pairs[-1]
-            if prev_yr := by_ym.get(f"{int(ym[:4]) - 1}{ym[4:]}"):
-                result["bea"]["core_pce_yoy"] = {"ym": ym, "yoy": round((val / prev_yr - 1.0) * 100.0, 2)}
-                result["ok"] = True
+            if py := by_ym.get(f"{int(ym[:4]) - 1}{ym[4:]}"):
+                result["bea"]["core_pce"] = {"ym": ym, "yoy": round((val / py - 1.0) * 100.0, 2)}
     except Exception:
         pass
-
     return result
 
 
-def _classify_news(title: str, source_bonus: int = 0) -> tuple[str, int, bool]:
-    if any(b in title for b in NOISE_KEYWORDS):
-        return ("", -100, False)
-    tu = title.upper()
-    war_score = sum(w for k, w in WAR_GEO_KEYWORDS.items() if k.upper() in tu)
-    mac_score = sum(w for k, w in MACRO_NEWS_KEYWORDS.items() if k.upper() in tu)
-    if war_score == 0 and mac_score == 0:
-        return ("", 0, False)
-    is_breaking = any(bk in title for bk in BREAKING_ALERT_KEYWORDS)
-    if war_score >= mac_score:
-        return ("戰爭/地緣", war_score + mac_score // 2 + source_bonus, is_breaking)
-    return ("總經/央行", mac_score + war_score // 2 + source_bonus, is_breaking)
+def fetch_diversified_news() -> dict[str, Any]:
+    fin_buckets: dict[str, list[dict[str, Any]]] = {"總經/央行": [], "美股/科技": [], "台股焦點": [], "匯率/債市": [], "原物料/產業": []}
+    war_items: list[dict[str, Any]] = []
+    now_ts = int(datetime.now(tz=TZ_TW).timestamp())
 
+    def clean(title: str) -> bool:
+        return bool(title) and not any(b in title for b in NOISE_KEYWORDS)
 
-def fetch_geopolitics_and_macro_news(limit: int = MAX_NEWS_TOTAL) -> dict[str, Any]:
-    raw_items: list[dict[str, Any]] = []
-    for src, url, bonus in [
-        ("中央社國際", "https://feeds.feedburner.com/rsscna/intworld", 3),
-        ("中央社兩岸", "https://feeds.feedburner.com/rsscna/mainland", 2),
-        ("中央社財經", "https://feeds.feedburner.com/rsscna/finance", 2),
-        ("BBC中文", "https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", 3),
+    def war_match(title: str) -> tuple[str, str, int] | None:
+        for reg, col, kws in WAR_REGIONS:
+            hits = sum(1 for k in kws if k in title)
+            if hits:
+                return (reg, col, hits)
+        return None
+
+    for cat, bucket, color in [
+        ("wd_macro", "總經/央行", "#0284c7"), ("us_stock", "美股/科技", "#7c3aed"),
+        ("tw_stock", "台股焦點", "#dc2626"), ("forex", "匯率/債市", "#0d9488"), ("future", "原物料/產業", "#d97706"),
     ]:
         try:
-            root = ET.fromstring(_http_get(url, timeout=8))
+            d = json.loads(_http_get(f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}?limit=12", timeout=8).decode("utf-8"))
+            for it in d.get("items", {}).get("data", []):
+                if it.get("magazine") or it.get("columnists"):
+                    continue
+                title, nid, ts = (it.get("title") or "").strip(), it.get("newsId"), it.get("publishAt") or 0
+                if not nid or not clean(title) or (ts and ts < now_ts - 72 * 3600):
+                    continue
+                url = f"https://news.cnyes.com/news/id/{nid}"
+                if wm := war_match(title):
+                    war_items.append({"tag": wm[0], "color": wm[1], "title": title, "url": url, "ts": ts, "score": wm[2] + 2, "breaking": any(bk in title for bk in BREAKING_ALERT_KEYWORDS)})
+                fin_buckets[bucket].append({"tag": bucket, "color": color, "title": title, "url": url, "ts": ts})
+        except Exception:
+            pass
+
+    for url_rss, is_fin in [
+        ("https://feeds.feedburner.com/rsscna/intworld", False),
+        ("https://feeds.feedburner.com/rsscna/mainland", False),
+        ("https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", False),
+        ("https://feeds.feedburner.com/rsscna/finance", True),
+    ]:
+        try:
+            root = ET.fromstring(_http_get(url_rss, timeout=8))
             for it in root.findall(".//item")[:25]:
                 title, link = (it.findtext("title") or "").strip(), (it.findtext("link") or "").strip()
+                if not link.startswith("http") or not clean(title):
+                    continue
                 ts = 0
                 if pd := (it.findtext("pubDate") or ""):
                     try:
                         ts = int(parsedate_to_datetime(pd).timestamp())
                     except Exception:
                         pass
-                if title and link:
-                    tag, score, is_brk = _classify_news(title, bonus)
-                    if score >= 6:
-                        raw_items.append({"title": title, "url": link, "source": src, "tag": tag, "ts": ts, "score": score, "breaking": is_brk})
+                if ts and ts < now_ts - 72 * 3600:
+                    continue
+                if wm := war_match(title):
+                    war_items.append({"tag": wm[0], "color": wm[1], "title": title, "url": link, "ts": ts, "score": wm[2] + 4, "breaking": any(bk in title for bk in BREAKING_ALERT_KEYWORDS)})
+                elif is_fin:
+                    fin_buckets["總經/央行"].append({"tag": "財經政策", "color": "#0284c7", "title": title, "url": link, "ts": ts})
         except Exception:
             pass
 
-    try:
-        d = json.loads(_http_get("https://api.cnyes.com/media/api/v1/newslist/category/wd_macro?limit=15", timeout=8).decode("utf-8"))
-        for it in d.get("items", {}).get("data", []):
-            if it.get("magazine") or it.get("columnists"):
-                continue
-            title, nid, ts = (it.get("title") or "").strip(), it.get("newsId"), it.get("publishAt") or 0
-            if title and nid:
-                tag, score, is_brk = _classify_news(title, 2)
-                if score >= 6:
-                    raw_items.append({"title": title, "url": f"https://news.cnyes.com/news/id/{nid}", "source": "鉅亨總經", "tag": tag, "ts": ts, "score": score, "breaking": is_brk})
-    except Exception:
-        pass
-
-    now_ts = int(datetime.now(tz=TZ_TW).timestamp())
-    recent = [x for x in raw_items if x["ts"] == 0 or x["ts"] >= now_ts - 72 * 3600]
-    recent.sort(key=lambda x: (x["score"], x["ts"]), reverse=True)
-    deduped, seen = [], set()
-    for item in recent:
-        key = item["title"][:12]
-        if key not in seen:
-            seen.add(key)
-            deduped.append(item)
-
-    war_items = [x for x in deduped if x["tag"] == "戰爭/地緣"]
-    mac_items = [x for x in deduped if x["tag"] == "總經/央行"]
-    picked = war_items[:2] + mac_items[:1]
-    for item in deduped:
-        if len(picked) >= limit:
+    finance_picked, seen_f = [], set()
+    for _ in range(3):
+        for bucket in ["總經/央行", "美股/科技", "台股焦點", "匯率/債市", "原物料/產業"]:
+            for item in fin_buckets[bucket]:
+                key = item["title"][:12]
+                if key not in seen_f:
+                    seen_f.add(key)
+                    finance_picked.append(item)
+                    break
+            if len(finance_picked) >= 6:
+                break
+        if len(finance_picked) >= 6:
             break
-        if item not in picked:
-            picked.append(item)
-    return {"picked": picked[:limit], "war_topics": war_items[:4], "breaking_3h": [x for x in deduped if x["breaking"] and x["ts"] >= now_ts - 4 * 3600][:3]}
+
+    war_items.sort(key=lambda x: (x["score"], x["ts"]), reverse=True)
+    war_picked, seen_w, seen_reg = [], set(), set()
+    for item in war_items:
+        key = item["title"][:12]
+        if key not in seen_w and (item["tag"] not in seen_reg or len(war_picked) >= 3):
+            seen_w.add(key)
+            seen_reg.add(item["tag"])
+            war_picked.append(item)
+            if len(war_picked) >= 5:
+                break
+    for item in war_items:
+        if len(war_picked) >= 5:
+            break
+        key = item["title"][:12]
+        if key not in seen_w:
+            seen_w.add(key)
+            war_picked.append(item)
+
+    return {"finance": finance_picked[:6], "war": war_picked[:5], "breaking_4h": [x for x in war_items if x["breaking"] and x["ts"] >= now_ts - 4 * 3600][:3]}
 
 
 def collect_all_data(mode: str = "all") -> dict[str, Any]:
     now = datetime.now(tz=TZ_TW)
-    twse_box: dict[str, Any] = {"data": {"ok": False, "institutional": [], "margin": {}, "market_turnover_bn": None}}
-    twse_thread = threading.Thread(target=lambda: twse_box.__setitem__("data", fetch_twse_chips()), daemon=True)
-    twse_thread.start()
-
+    twse_box: dict[str, Any] = {"data": {"ok": False, "institutional": {}, "margin": {}, "turnover_bn": None}}
+    t_twse = threading.Thread(target=lambda: twse_box.__setitem__("data", fetch_twse_chips()), daemon=True)
+    t_twse.start()
     with ThreadPoolExecutor(max_workers=5) as ex:
-        f_mkt = ex.submit(fetch_all_markets)
-        f_tai = ex.submit(fetch_taifex)
-        f_twm = ex.submit(fetch_taiwan_macro)
-        f_usm = ex.submit(fetch_us_macro)
-        f_nws = ex.submit(fetch_geopolitics_and_macro_news, MAX_NEWS_TOTAL)
-        markets, taifex, tw_macro, us_macro, news_pkg = f_mkt.result(20), f_tai.result(20), f_twm.result(20), f_usm.result(20), f_nws.result(20)
-
-    twse_thread.join(timeout=8)
+        f_mkt, f_tai, f_twm, f_usm, f_nws = ex.submit(fetch_all_markets), ex.submit(fetch_taifex), ex.submit(fetch_taiwan_macro), ex.submit(fetch_us_macro), ex.submit(fetch_diversified_news)
+        markets, taifex, tw_macro, us_macro, news = f_mkt.result(20), f_tai.result(20), f_twm.result(20), f_usm.result(20), f_nws.result(20)
+    t_twse.join(timeout=8)
     return {
-        "generated_at": now.strftime("%Y-%m-%d %H:%M (台灣時間)"), "date_str": now.strftime("%Y/%m/%d"),
-        "mode": mode, "markets": markets, "twse": twse_box["data"],
-        "taifex": taifex, "tw_macro": tw_macro, "us_macro": us_macro, "news_pkg": news_pkg,
+        "ts": int(now.timestamp()), "generated_at": now.strftime("%Y-%m-%d %H:%M"),
+        "date_str": now.strftime("%Y/%m/%d"), "mode": mode, "markets": markets,
+        "twse": twse_box["data"], "taifex": taifex, "tw_macro": tw_macro, "us_macro": us_macro, "news": news,
     }
 
 
@@ -549,362 +522,474 @@ def _find(items: list[dict[str, Any]], sym: str) -> dict[str, Any] | None:
     return next((x for x in items if x.get("symbol") == sym and x.get("ok")), None)
 
 
-def _fmt_num(val: float | None, digits: int = 2, signed: bool = False) -> str:
-    return "—" if val is None else f"{{:{'+' if signed else ''},.{digits}f}}".format(val)
+def _fmt_pct(v: float | None) -> str:
+    return "—" if v is None else f"{'+' if v > 0 else ''}{v:.2f}%"
 
 
-def _fmt_pct(val: float | None) -> str:
-    return "—" if val is None else f"{'+' if val > 0 else ''}{val:.2f}%"
-
-
-def _arrow(val: float | None) -> str:
-    return "▬" if (val is None or abs(val) < 1e-9) else ("▲" if val > 0 else "▼")
-
-
-def analyze_situation(data: dict[str, Any]) -> tuple[str, list[str]]:
-    indices, assets = data["markets"]["indices"], data["markets"]["macro_assets"]
+def summarize_situation(data: dict[str, Any]) -> dict[str, Any]:
+    idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
+    twii, sox = _find(idx, "^TWII"), _find(idx, "^SOX")
+    vix, gold, oil = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F")
     twse, taifex, tw_m, us_m = data["twse"], data["taifex"], data["tw_macro"], data["us_macro"]
-    war_topics = data["news_pkg"]["war_topics"]
-    risk_points, bullets = 0, []
 
-    twii, sox, gspc = _find(indices, "^TWII"), _find(indices, "^SOX"), _find(indices, "^GSPC")
-    t_parts = []
-    if twii:
-        if (twii.get("bias_60") or 0) < 0:
-            risk_points += 2
-            t_parts.append(f"台股仍在月季線下方（距季線 {_fmt_pct(twii['bias_60'])}、距半年高點 {_fmt_pct(twii['drawdown_6m'])}），屬修正後震盪／反彈格局")
-        elif (twii.get("bias_20") or 0) < 0:
-            risk_points += 1
-            t_parts.append(f"台股跌破月線但守季線（季線乖離 {_fmt_pct(twii['bias_60'])}），進入中段整理")
-        else:
-            t_parts.append(f"台股站穩月季線之上（{twii['trend_tag']}），趨勢偏多")
-    if sox and gspc:
-        sox_t = sox.get("trend_tag", "")
-        if (sox.get("pct_1d") or 0) >= 2.0:
-            t_parts.append(f"隔夜費半強彈 {_fmt_pct(sox['pct_1d'])}（{sox_t}），短線有利台股電子權值開盤情緒")
-        elif (sox.get("pct_1d") or 0) <= -2.0:
-            risk_points += 1
-            t_parts.append(f"隔夜費半重挫 {_fmt_pct(sox['pct_1d'])}（{sox_t}），留意科技股賣壓")
-        else:
-            t_parts.append(f"S&P500 屬「{gspc.get('trend_tag', '震盪')}」、費半屬「{sox_t}」")
-    if t_parts:
-        bullets.append("• 【大盤位階】" + "；".join(t_parts) + "。")
+    risk = 0
+    if twii and (twii.get("bias_60") or 0) < 0:
+        risk += 2
+    if vix and (vix.get("price") or 0) >= 20:
+        risk += 1
+    if (f_oi := taifex.get("tx_oi", {}).get("外資及陸資", {}).get("net_oi")) is not None and f_oi <= -40000:
+        risk += 2
+    if (y10 := us_m.get("treasury", {}).get("y10")) is not None and y10 >= 4.5:
+        risk += 1
+    if (cyc := tw_m.get("cycle")) and cyc["signal"] == "紅" and cyc.get("ratio_down", 0) >= 3:
+        risk += 1
 
-    c_parts = []
-    f_spot = next((x["diff_bn"] for x in twse.get("institutional", []) if "外資及陸資(不含" in x["name"]), None)
-    t_spot = next((x["diff_bn"] for x in twse.get("institutional", []) if x["name"] == "投信"), None)
-    f_oi = taifex.get("tx_oi", {}).get("外資及陸資", {}).get("net_oi")
-    pcr = taifex.get("pcr", {}).get("oi_ratio")
-    if f_spot is not None:
-        if f_spot <= -150:
-            risk_points += 1
-            c_parts.append(f"外資現貨大幅提款 {abs(f_spot):.0f} 億")
-        elif f_spot >= 150:
-            c_parts.append(f"外資現貨大舉回補 +{f_spot:.0f} 億")
-        else:
-            c_parts.append(f"外資現貨 {f_spot:+.0f} 億")
-    if t_spot is not None and abs(t_spot) >= 20:
-        c_parts.append(f"投信{'逢低承接' if t_spot > 0 else '減碼'} {t_spot:+.0f} 億")
-    if f_oi is not None:
-        if f_oi <= -40000:
-            risk_points += 2
-            c_parts.append(f"外資台指期淨空單高達 {abs(f_oi):,} 口（空方避險沉重）")
-        elif f_oi >= 10000:
-            c_parts.append(f"外資台指期淨多單 {f_oi:+,d} 口偏多")
-        else:
-            c_parts.append(f"外資台指期淨口數 {f_oi:+,d} 口")
-    if pcr is not None:
-        if pcr < 85:
-            risk_points += 1
-            c_parts.append(f"選擇權 P/C 比僅 {pcr:.1f}%（偏空方結構）")
-        elif pcr > 115:
-            c_parts.append(f"選擇權 P/C 比 {pcr:.1f}%（下檔支撐強）")
-    if c_parts:
-        bullets.append("• 【籌碼結構】" + "，".join(c_parts) + "。")
-
-    e_parts = []
-    if cyc := tw_m.get("cycle"):
-        if cyc["signal"] == "紅":
-            risk_points += 1
-            e_parts.append(f"台灣景氣紅燈連 {cyc['signal_streak']} 月（{cyc['score']}分）")
-            if cyc.get("lead_lag_down", 0) >= 3:
-                risk_points += 1
-                e_parts.append(f"領先÷落後連 {cyc['lead_lag_down']} 月降（實體火熱但動能鈍化）")
-        elif cyc["signal"] == "藍":
-            e_parts.append(f"台灣景氣藍燈（{cyc['score']}分），處於長線低基期布局區")
-        else:
-            e_parts.append(f"台灣景氣{cyc['signal']}燈（{cyc['score']}分）")
-    tr, bls, bea = us_m.get("treasury", {}), us_m.get("bls", {}), us_m.get("bea", {})
-    if tr.get("y10") is not None:
-        if tr["y10"] >= 4.5:
-            risk_points += 1
-            e_parts.append(f"美債 10Y 處於 {tr['y10']:.2f}% 高檔壓抑估值")
-        else:
-            e_parts.append(f"美債 10Y 報 {tr['y10']:.2f}%")
-    cpi_v, pce_v = bls.get("cpi_yoy", {}).get("yoy"), bea.get("core_pce_yoy", {}).get("yoy")
-    if cpi_v is not None or pce_v is not None:
-        inf_s = "／".join(p for p in [f"美CPI {cpi_v:.2f}%" if cpi_v is not None else "", f"核心PCE {pce_v:.2f}%" if pce_v is not None else ""] if p)
-        if (cpi_v or 0) >= 3.0 or (pce_v or 0) >= 2.8:
-            risk_points += 1
-            e_parts.append(f"{inf_s} 偏黏著，壓縮 Fed 寬鬆空間")
-        else:
-            e_parts.append(f"{inf_s} 相對受控")
-    if e_parts:
-        bullets.append("• 【經濟利率】" + "；".join(e_parts) + "。")
-
-    vix, gold, oil = _find(assets, "^VIX"), _find(assets, "GC=F"), _find(assets, "CL=F")
-    g_parts = []
-    if vix and vix.get("price") is not None:
-        if vix["price"] >= 25:
-            risk_points += 2
-            g_parts.append(f"VIX 高達 {vix['price']:.1f}（高度恐慌）")
-        elif vix["price"] >= 20:
-            risk_points += 1
-            g_parts.append(f"VIX 報 {vix['price']:.1f}（高於 20 警戒線）")
-        else:
-            g_parts.append(f"VIX 報 {vix['price']:.1f}（波動溫和）")
-    if gold and (gold.get("pct_1d") or 0) >= 1.5:
-        g_parts.append(f"黃金急漲 {_fmt_pct(gold['pct_1d'])}（避險升溫）")
-    if oil and (oil.get("pct_1d") or 0) >= 2.5:
-        risk_points += 1
-        g_parts.append(f"原油飆升 {_fmt_pct(oil['pct_1d'])}（留意戰爭供應與通膨風險）")
-    elif oil and oil.get("price") is not None:
-        g_parts.append(f"WTI 原油 {oil['price']:.1f} 美元")
-    all_w = " ".join(w["title"] for w in war_topics)
-    hot = [r for r, kws in [
-        ("中東局勢", ["中東", "伊朗", "以色列", "加薩", "黎巴嫩", "紅海", "荷姆茲"]),
-        ("俄烏戰事", ["俄烏", "烏克蘭", "俄羅斯", "普丁", "北約"]),
-        ("台海/印太", ["台海", "共軍", "南海", "北韓", "朝鮮"]),
-        ("美中關稅/出口管制", ["關稅", "貿易戰", "出口管制", "制裁", "晶片禁令"]),
-    ] if any(k in all_w for k in kws)]
-    g_parts.append(f"近期焦點：{'、'.join(hot)}" if hot else "近 48 小時暫無重大新增戰事升級頭條")
-    bullets.append("• 【戰爭避險】" + "；".join(g_parts) + "。")
-
-    if risk_points >= 6:
-        regime = "🔴 偏防禦／高波動警戒（建議降槓桿、控倉位）"
-        action = "技術面、籌碼與高利率／高 VIX 同時承壓，反彈先看月線壓力，切忌融資追高，保留充足現金並嚴設停損。"
-    elif risk_points >= 3:
-        regime = "🟡 震盪警戒／審慎操作（多空交戰、不追高）"
-        action = "基本面與短線籌碼訊號分歧，維持中性倉位，重點觀察月季線攻防與外資期貨空單變化。"
+    if risk >= 5:
+        level, color, advice = "🔴 偏防禦・高波動警戒", "#dc2626", "反彈先看月線壓力，控管倉位、勿融資追高"
+    elif risk >= 3:
+        level, color, advice = "🟡 震盪整理・審慎操作", "#d97706", "多空訊號分歧，中性持股並緊盯季線與外資期貨"
     else:
-        regime = "🟢 偏多穩健／順勢持有"
-        action = "均線架構、波動率與總經環境整體配合，可維持偏多部位並留意美債與地緣突變即可。"
-    bullets.append(f"• 【操作定調】{action}")
-    return regime, bullets
+        level, color, advice = "🟢 偏多穩健・順勢偏多", "#16a34a", "均線與波動結構健康，順勢持有留意美債變化"
+
+    lines = []
+    if twii:
+        pos = "月季線下方" if (twii.get("bias_60") or 0) < 0 else ("季線上整理" if (twii.get("bias_20") or 0) < 0 else "月季線多頭")
+        sox_s = f"｜費半 {_fmt_pct(sox['pct_1d'])}" if sox else ""
+        lines.append(f"📈 大盤：{pos}（距季線 {_fmt_pct(twii['bias_60'])}）{sox_s}")
+    f_spot = twse.get("institutional", {}).get("foreign")
+    pcr = taifex.get("pcr", {}).get("oi_ratio")
+    if f_oi is not None or f_spot is not None:
+        lines.append("🏦 外資：" + "・".join(x for x in [f"現貨 {f_spot:+.0f}億" if f_spot is not None else "", f"期貨 {f_oi:+,d}口" if f_oi is not None else "", f"P/C {pcr:.0f}%" if pcr is not None else ""] if x))
+    if cyc or y10 is not None:
+        pce_v = us_m.get("bea", {}).get("core_pce", {}).get("yoy")
+        lines.append("🧭 經濟：" + "・".join(x for x in [f"台景氣{cyc['signal']}燈{cyc['score']}分" if cyc else "", f"美債10Y {y10:.2f}%" if y10 is not None else "", f"美核心PCE {pce_v:.1f}%" if pce_v is not None else ""] if x))
+    war_regs = list(dict.fromkeys(w["tag"] for w in data["news"]["war"]))[:3]
+    lines.append("🌍 戰爭避險：" + "・".join(x for x in [f"VIX {vix['price']:.1f}" if vix and vix.get("price") else "", f"金 {_fmt_pct(gold['pct_1d'])}" if gold else "", f"油 ${oil['price']:.0f}" if oil and oil.get("price") else "", f"焦點:{'、'.join(war_regs)}" if war_regs else "暫無升級"] if x))
+    return {"level": level, "color": color, "advice": advice, "points": lines}
 
 
-def format_line_report(data: dict[str, Any]) -> str:
-    mode, d = data["mode"], data["date_str"]
-    header = f"☀️ 盤前總經與大盤情勢｜{d}" if mode == "morning" else (f"🌇 盤後籌碼與總經情勢｜{d}" if mode == "afternoon" else f"📊 台美總經、大盤與情勢報告｜{d}")
-    regime, bullets = analyze_situation(data)
-    lines = [header, f"更新：{data['generated_at']}", "", f"🧭【目前情勢總評】{regime}", *bullets, ""]
+def _setup_matplotlib_cjk() -> Any:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib import font_manager
 
-    lines.append("📈【台美大盤走勢與均線位階】")
-    for q in data["markets"]["indices"]:
-        if not q.get("ok"):
-            continue
-        dig = 0 if q["symbol"] in ("^TWII", "^DJI") else (1 if q["symbol"] in ("^NDX", "^SOX") else 2)
-        tag = f"[{q['trend_tag']}]" if q.get("trend_tag") else ""
-        lines.append(f"• {q['label']}：{_fmt_num(q['price'], dig)} ({_arrow(q['pct_1d'])}{_fmt_pct(q['pct_1d'])}) {tag}")
-        sub = "｜".join(p for p in [f"5日{_fmt_pct(q['pct_5d'])}" if q.get("pct_5d") is not None else "", f"月線{_fmt_pct(q['bias_20'])}" if q.get("bias_20") is not None else "", f"季線{_fmt_pct(q['bias_60'])}" if q.get("bias_60") is not None else ""] if p)
-        if sub:
-            lines.append(f"   ↳ {sub}")
-    if (tv := data["twse"].get("market_turnover_bn")) is not None:
-        lines.append(f"• 台股集中成交值：{tv:,.0f} 億元")
-    lines.append("")
-
-    lines.append("🛡️【避險、匯率與油金（戰爭/資金雷達）】")
-    for q in data["markets"]["macro_assets"]:
-        if q.get("ok"):
-            dig = 3 if q["symbol"] == "TWD=X" else 2
-            d5 = f"｜5日 {_fmt_pct(q['pct_5d'])}" if q.get("pct_5d") is not None else ""
-            lines.append(f"• {q['label']}：{_fmt_num(q['price'], dig)} ({_arrow(q['pct_1d'])}{_fmt_pct(q['pct_1d'])}{d5})")
-    lines.append("")
-
-    twse, taifex = data["twse"], data["taifex"]
-    if twse.get("ok") or taifex.get("ok"):
-        lines.append("🏦【台股法人籌碼與期權】")
-        spot = []
-        for inst in twse.get("institutional", []):
-            n = inst["name"]
-            if "外資及陸資(不含" in n:
-                spot.append(f"外資 {inst['diff_bn']:+.1f}億")
-            elif n == "投信":
-                spot.append(f"投信 {inst['diff_bn']:+.1f}億")
-            elif n == "合計":
-                spot.append(f"三大合計 {inst['diff_bn']:+.1f}億")
-        if spot:
-            lines.append("• 現貨：" + "｜".join(spot))
-        if "margin_diff_bn" in twse.get("margin", {}):
-            m = twse["margin"]
-            lines.append(f"• 融資餘額：{m['margin_balance_bn']:,.1f} 億（日變動 {m['margin_diff_bn']:+.1f} 億）")
-        if tx := taifex.get("tx_oi", {}):
-            if f_oi := tx.get("外資及陸資"):
-                lines.append(f"• 台指期外資淨未平倉：{f_oi['net_oi']:+,d} 口（日 {f_oi['net_vol']:+,d}）")
-            if t_oi := tx.get("投信"):
-                lines.append(f"• 台指期投信淨未平倉：{t_oi['net_oi']:+,d} 口（日 {t_oi['net_vol']:+,d}）")
-        if (pcr := taifex.get("pcr", {})).get("oi_ratio") is not None:
-            lines.append(f"• 選擇權 Put/Call OI比：{pcr['oi_ratio']:.2f}%（前日 {pcr.get('prev_oi_ratio', 0):.2f}%）")
-        lines.append("")
-
-    us_m = data["us_macro"]
-    lines.append("🇺🇸【美國核心經濟與利率數據】")
-    tr = us_m.get("treasury", {})
-    if tr.get("y10") is not None:
-        b1 = f"{tr['y10_1d_bps']:+.1f}bp" if tr.get("y10_1d_bps") is not None else ""
-        b5 = f" / 5日{tr['y10_5d_bps']:+.0f}bp" if tr.get("y10_5d_bps") is not None else ""
-        lines.append(f"• 美債殖利率({tr.get('date', '')})：10Y {tr['y10']:.2f}% ({b1}{b5})｜2Y {tr.get('y2', 0):.2f}%｜30Y {tr.get('y30', 0):.2f}%")
-        lines.append(f"• 殖利率利差：10Y-2Y {tr.get('spread_10_2', 0):+.2f}%｜10Y-3M {tr.get('spread_10_3m', 0):+.2f}%")
-    if rates := us_m.get("rates"):
-        e, s = rates.get("effr", {}).get("rate"), rates.get("sofr", {}).get("rate")
-        if e is not None:
-            lines.append(f"• Fed 基準利率：EFFR {e:.2f}%｜SOFR {s:.2f}%" if s is not None else f"• Fed EFFR：{e:.2f}%")
-    bls, bea = us_m.get("bls", {}), us_m.get("bea", {})
-    if cpi := bls.get("cpi_yoy"):
-        cc = bls.get("core_cpi_yoy", {}).get("yoy")
-        cc_s = f"｜核心CPI {cc:.2f}%" if cc is not None else ""
-        mom_s = f" (月增{cpi['mom']:+.2f}%)" if cpi.get("mom") is not None else ""
-        lines.append(f"• 美國 CPI({cpi['ym']})：年增 {cpi['yoy']:.2f}%{mom_s}{cc_s}")
-    if pce := bea.get("core_pce_yoy"):
-        lines.append(f"• 美國核心 PCE({pce['ym']})：年增 {pce['yoy']:.2f}%（Fed 基準目標 2%）")
-    jobs = [p for p in [
-        f"失業率 {bls['unemployment']['value']:.1f}%({bls['unemployment']['ym']})" if "unemployment" in bls else "",
-        f"非農月增 {bls['nonfarm_k']['diff_k']:+.0f}千人" if "nonfarm_k" in bls else "",
-        f"實質GDP季增年率 {bea['gdp_qoq']['value']:+.1f}%({bea['gdp_qoq']['period']})" if "gdp_qoq" in bea else "",
-    ] if p]
-    if jobs:
-        lines.append("• 就業與成長：" + "｜".join(jobs))
-    lines.append("")
-
-    tw_m = data["tw_macro"]
-    lines.append("🇹🇼【台灣核心經濟數據（國發會官方）】")
-    if cyc := tw_m.get("cycle"):
-        ds = f"({cyc['score_diff']:+d}分)" if cyc.get("score_diff") else ""
-        st = f"連{cyc['lead_lag_down']}月降" if cyc.get("lead_lag_down") else f"連{cyc['lead_lag_up']}月升"
-        lines.append(f"• 景氣對策信號({cyc['ym']})：{cyc['signal']}燈 {cyc['score']}分{ds}｜連 {cyc['signal_streak']} 個月")
-        lines.append(f"• 領先指標：{cyc['leading']}｜同時：{cyc.get('coincident', '—')}｜領先÷落後：{cyc['lead_lag_ratio']} ({st})")
-    if (pmi := tw_m.get("pmi")) and pmi.get("pmi") is not None:
-        ds = f"({pmi['pmi_diff']:+.1f})" if pmi.get("pmi_diff") is not None else ""
-        lines.append(f"• 採購經理人({pmi['ym']})：製造業 PMI {pmi['pmi']:.1f}{ds}｜非製造業 NMI {pmi.get('nmi', 0):.1f}")
-    trade = [p for p in [
-        f"海關出口 YoY {tw_m['customs_export']['yoy_pct']:+.1f}%" if "customs_export" in tw_m else "",
-        f"半導體設備進口 YoY {tw_m['semi_equip_import']['yoy_pct']:+.1f}%" if "semi_equip_import" in tw_m else "",
-    ] if p]
-    if trade:
-        lines.append("• 外貿動能：" + "｜".join(trade))
-    extra = [p for p in [
-        f"工業生產 YoY {tw_m['industrial_prod']['yoy_pct']:+.1f}%" if "industrial_prod" in tw_m else "",
-        f"外銷訂單動向 {tw_m['export_order_idx']['value']}" if "export_order_idx" in tw_m else "",
-        f"失業率 {tw_m['unemployment']['value']:.2f}%" if "unemployment" in tw_m else "",
-        f"M1B YoY {tw_m['m1b_yoy']['yoy_pct']:+.1f}%" if "m1b_yoy" in tw_m else "",
-    ] if p]
-    if extra:
-        lines.append("• 內外指標：" + "｜".join(extra))
-    lines.append("")
-
-    if picked := data["news_pkg"]["picked"]:
-        lines.append("🌍【重磅地緣／戰爭與總經快訊（精選）】")
-        for idx, n in enumerate(picked, 1):
-            lines.append(f"{idx}. [{n['tag']}] {n['title']}\n   {n['url']}")
-
-    return "\n".join(lines).strip()
+    for path in [
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    ]:
+        if os.path.exists(path):
+            font_manager.fontManager.addfont(path)
+            plt.rcParams["font.sans-serif"] = [font_manager.FontProperties(fname=path).get_name(), "DejaVu Sans"]
+            break
+    plt.rcParams["axes.unicode_minus"] = False
+    return plt
 
 
-def format_breaking_alert(data: dict[str, Any]) -> str | None:
-    now_ts = int(datetime.now(tz=TZ_TW).timestamp())
-    fresh_cut = now_ts - 4 * 3600
+def generate_charts(data: dict[str, Any], out_dir: Path) -> list[Path]:
+    plt = _setup_matplotlib_cjk()
+    from matplotlib.patches import FancyBboxPatch
+    out_dir.mkdir(parents=True, exist_ok=True)
+    BG, CARD, GRID, TXT, MUTED = "#0b1120", "#111827", "#1f2937", "#f8fafc", "#94a3b8"
+    RED, GREEN, BLUE, GOLD, PURPLE = "#ef4444", "#22c55e", "#38bdf8", "#facc15", "#c084fc"
+    idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
+    created: list[Path] = []
+
+    # 圖 1：market_trend.png
+    fig, axes = plt.subplots(2, 2, figsize=(13, 8.2), dpi=130, facecolor=BG)
+    fig.suptitle(f"台美大盤走勢、避險與法人籌碼戰情圖｜{data['generated_at']} (台灣時間)", color=TXT, fontsize=16, fontweight="bold", y=0.97)
+    for ax in axes.flat:
+        ax.set_facecolor(CARD)
+        ax.tick_params(colors=MUTED, labelsize=9)
+        ax.grid(color=GRID, linestyle="--", linewidth=0.7, alpha=0.8)
+        for sp in ax.spines.values():
+            sp.set_color("#1e293b")
+
+    ax = axes[0, 0]
+    if twii := _find(idx, "^TWII"):
+        n = min(65, len(twii["closes"]))
+        x, c, m20, m60, dts = list(range(n)), twii["closes"][-n:], twii["ma20_series"][-n:], twii["ma60_series"][-n:], twii["dates"][-n:]
+        ax.plot(x, c, color=BLUE, linewidth=2.3, label="收盤價")
+        ax.plot(x, m20, color=GOLD, linewidth=1.5, linestyle="--", label="月線 20MA")
+        ax.plot(x, m60, color=RED, linewidth=1.5, linestyle=":", label="季線 60MA")
+        ax.fill_between(x, c, min(c) * 0.985, color=BLUE, alpha=0.08)
+        ticks = list(range(0, n, max(1, n // 5)))
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([dts[i] for i in ticks])
+        ax.scatter([x[-1]], [c[-1]], color=RED if (twii["pct_1d"] or 0) >= 0 else GREEN, s=45, zorder=5)
+        ax.set_title(f"台股加權 {twii['price']:,.0f} ({_fmt_pct(twii['pct_1d'])})｜季線乖離 {_fmt_pct(twii['bias_60'])}", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+        ax.legend(facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper right")
+
+    ax = axes[0, 1]
+    dts_u = None
+    for sym, lbl, col in [("^GSPC", "S&P 500", BLUE), ("^SOX", "費城半導體", RED), ("TSM", "台積電ADR", GOLD)]:
+        q = _find(idx, sym)
+        if q and len(q["closes"]) >= 10:
+            n = min(65, len(q["closes"]))
+            base = q["closes"][-n]
+            ax.plot(range(n), [(v / base - 1.0) * 100.0 for v in q["closes"][-n:]], color=col, linewidth=2.0, label=f"{lbl} ({_fmt_pct(q['pct_1d'])})")
+            dts_u = q["dates"][-n:]
+    ax.axhline(0, color=MUTED, linewidth=0.9, alpha=0.6)
+    if dts_u:
+        ticks = list(range(0, len(dts_u), max(1, len(dts_u) // 5)))
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([dts_u[i] for i in ticks])
+    ax.set_title("美股與半導體 60 日累計漲跌幅對比 (%)", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+    ax.legend(facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left")
+
+    ax = axes[1, 0]
+    vix, gold, oil = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F")
+    if vix:
+        n = min(65, len(vix["closes"]))
+        xv, vc, dts_v = range(n), vix["closes"][-n:], vix["dates"][-n:]
+        ax.plot(xv, vc, color=RED, linewidth=2.2, label=f"VIX {vix['price']:.1f}")
+        ax.axhline(20, color="#fb923c", linestyle="--", linewidth=1.2, label="警戒線 20")
+        ax.fill_between(xv, vc, 20, where=[v >= 20 for v in vc], color=RED, alpha=0.22, interpolate=True)
+        ax.set_ylim(min(vc) * 0.88, max(vc) * 1.24)
+        ticks = list(range(0, n, max(1, n // 5)))
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([dts_v[i] for i in ticks])
+        ax.set_ylabel("VIX 指數", color=RED, fontsize=9)
+        ax2 = ax.twinx()
+        ax2.tick_params(colors=GOLD, labelsize=8.5)
+        for sp in ax2.spines.values():
+            sp.set_visible(False)
+        ax2_vals = []
+        if gold and len(gold["closes"]) >= n:
+            g_rel = [(v / gold["closes"][-n] - 1) * 100 for v in gold["closes"][-n:]]
+            ax2.plot(xv, g_rel, color=GOLD, linewidth=1.6, alpha=0.9, label=f"黃金 {_fmt_pct(gold['pct_1d'])}")
+            ax2_vals.extend(g_rel)
+        if oil and len(oil["closes"]) >= n:
+            o_rel = [(v / oil["closes"][-n] - 1) * 100 for v in oil["closes"][-n:]]
+            ax2.plot(xv, o_rel, color=PURPLE, linewidth=1.4, linestyle="-.", alpha=0.85, label=f"原油 ${oil['price']:.0f}")
+            ax2_vals.extend(o_rel)
+        if ax2_vals:
+            lo, hi = min(ax2_vals), max(ax2_vals)
+            span = max(hi - lo, 5.0)
+            ax2.set_ylim(lo - span * 0.1, hi + span * 0.35)
+        ax2.set_ylabel("金/油 60日漲跌%", color=GOLD, fontsize=8.5)
+        h1, l1 = ax.get_legend_handles_labels()
+        h2, l2 = ax2.get_legend_handles_labels()
+        ax.legend(h1 + h2, l1 + l2, facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8, loc="upper left", ncol=2)
+    ax.set_title("戰爭與市場避險雷達（VIX 恐慌＋黃金／原油）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+
+    ax = axes[1, 1]
+    inst = data["twse"].get("institutional", {})
+    bars_lbl, bars_val = [], []
+    for k, lbl in [("foreign", "外資現貨(億)"), ("trust", "投信現貨(億)"), ("dealer_self", "自營自行(億)"), ("total", "三大合計(億)")]:
+        if k in inst:
+            bars_lbl.append(lbl)
+            bars_val.append(inst[k])
+    if (f_oi := data["taifex"].get("tx_oi", {}).get("外資及陸資", {}).get("net_oi")) is not None:
+        bars_lbl.append("外資期貨(千口)")
+        bars_val.append(round(f_oi / 1000.0, 1))
+    if (t_oi := data["taifex"].get("tx_oi", {}).get("投信", {}).get("net_oi")) is not None:
+        bars_lbl.append("投信期貨(千口)")
+        bars_val.append(round(t_oi / 1000.0, 1))
+    if bars_val:
+        ypos = range(len(bars_lbl))
+        ax.barh(ypos, bars_val, color=[RED if v >= 0 else GREEN for v in bars_val], height=0.58, alpha=0.9)
+        ax.axvline(0, color=MUTED, linewidth=1.0)
+        ax.set_yticks(ypos)
+        ax.set_yticklabels(bars_lbl, color=TXT, fontsize=9.5)
+        ax.invert_yaxis()
+        mx = max(abs(v) for v in bars_val) or 10
+        ax.set_xlim(-mx * 1.32, mx * 1.32)
+        for y, v in zip(ypos, bars_val):
+            ax.text(v + (mx * 0.04 if v >= 0 else -mx * 0.04), y, f"{v:+.1f}", va="center", ha="left" if v >= 0 else "right", color=TXT, fontsize=9.5, fontweight="bold")
+    pcr = data["taifex"].get("pcr", {}).get("oi_ratio")
+    ax.set_title(f"台股籌碼動向（紅買/多・綠賣/空）{f'｜P/C比 {pcr:.1f}%' if pcr is not None else ''}", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+
+    plt.tight_layout(rect=[0.01, 0.02, 0.99, 0.93])
+    p1 = out_dir / "market_trend.png"
+    fig.savefig(p1, facecolor=BG)
+    plt.close(fig)
+    created.append(p1)
+
+    # 圖 2：macro_radar.png
+    fig, axes = plt.subplots(2, 2, figsize=(13, 8.2), dpi=130, facecolor=BG)
+    fig.suptitle(f"台美總體經濟數據儀表板｜{data['generated_at']} (台灣時間)", color=TXT, fontsize=16, fontweight="bold", y=0.97)
+    for ax in axes.flat:
+        ax.set_facecolor(CARD)
+        ax.tick_params(colors=MUTED, labelsize=9)
+        ax.grid(color=GRID, linestyle="--", linewidth=0.7, alpha=0.8)
+        for sp in ax.spines.values():
+            sp.set_color("#1e293b")
+
+    ax = axes[0, 0]
+    chist = data["tw_macro"].get("cycle_hist", [])
+    if chist:
+        sig_col = {"紅": "#ef4444", "黃紅": "#f97316", "綠": "#22c55e", "黃藍": "#eab308", "藍": "#3b82f6"}
+        xs, scores = range(len(chist)), [h["score"] for h in chist]
+        ax.bar(xs, scores, color=[sig_col.get(h["signal"], BLUE) for h in chist], width=0.68, alpha=0.92)
+        for lv, col in [(38, "#ef4444"), (23, "#22c55e"), (16, "#3b82f6")]:
+            ax.axhline(lv, color=col, linestyle="--", linewidth=0.9, alpha=0.65)
+        ax.set_ylim(0, 48)
+        ax.set_xticks(list(xs)[::2])
+        ax.set_xticklabels([chist[i]["ym"] for i in range(0, len(chist), 2)], rotation=30, fontsize=8.5)
+        for i in range(max(0, len(chist) - 4), len(chist)):
+            ax.text(i, scores[i] + 1.0, str(scores[i]), ha="center", color=TXT, fontsize=8.5, fontweight="bold")
+        cyc = data["tw_macro"]["cycle"]
+        ax.set_title(f"台灣景氣燈號：{cyc['signal']}燈 {cyc['score']}分（連{cyc['streak']}月｜{cyc['ym']}）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+
+    ax = axes[0, 1]
+    phist = data["tw_macro"].get("pmi_hist", [])
+    if phist:
+        xp, pmis = range(len(phist)), [p["pmi"] for p in phist]
+        ax.plot(xp, pmis, color=BLUE, linewidth=2.3, marker="o", markersize=3.5, label=f"製造業 PMI ({pmis[-1]:.1f})")
+        ax.axhline(50, color=MUTED, linestyle="--", linewidth=1.0, label="PMI 50 榮枯線")
+        ax.set_xticks(list(xp)[::2])
+        ax.set_xticklabels([phist[i]["ym"] for i in range(0, len(phist), 2)], rotation=30, fontsize=8.5)
+        ax.set_ylabel("PMI", color=BLUE, fontsize=9)
+        ax2 = ax.twinx()
+        ax2.tick_params(colors=GOLD, labelsize=8.5)
+        for sp in ax2.spines.values():
+            sp.set_visible(False)
+        ratios = [h["ratio"] for h in chist if h.get("ratio") is not None]
+        if len(ratios) >= 4:
+            ax2.plot(range(len(phist) - len(ratios), len(phist)), ratios, color=GOLD, linewidth=2.0, linestyle="--", label=f"領先÷落後 ({ratios[-1]:.1f})")
+            ax2.set_ylabel("領先÷落後", color=GOLD, fontsize=9)
+        h1, l1 = ax.get_legend_handles_labels()
+        h2, l2 = ax2.get_legend_handles_labels()
+        ax.legend(h1 + h2, l1 + l2, facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left")
+    rd = data["tw_macro"].get("cycle", {}).get("ratio_down", 0)
+    ax.set_title(f"景氣動能：台灣 PMI 與 領先÷落後{f'（領先÷落後連{rd}月降）' if rd >= 2 else ''}", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+
+    ax = axes[1, 0]
+    thist = data["us_macro"].get("treasury_hist", [])
+    if thist:
+        xt, y10s, y2s = range(len(thist)), [h["y10"] for h in thist], [h["y2"] for h in thist]
+        ax.plot(xt, y10s, color=RED, linewidth=2.2, label=f"10Y 美債 ({y10s[-1]:.2f}%)")
+        ax.plot(xt, y2s, color=BLUE, linewidth=1.8, linestyle="--", label=f"2Y 美債 ({y2s[-1]:.2f}%)")
+        ax.fill_between(xt, y10s, y2s, color=RED, alpha=0.12)
+        ticks = list(range(0, len(thist), max(1, len(thist) // 5)))
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([thist[i]["date"] for i in ticks])
+        ax.legend(facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left")
+        ax.set_title(f"美國公債殖利率走勢｜10Y-2Y 利差 {data['us_macro']['treasury'].get('spread_10_2', 0):+.2f}%", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+
+    ax = axes[1, 1]
+    ax.grid(False)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_title("台美核心經濟數據總覽（官方最新）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+    bls, bea, twm = data["us_macro"].get("bls", {}), data["us_macro"].get("bea", {}), data["tw_macro"]
+    effr = data["us_macro"].get("rates", {}).get("effr")
+    cards = [
+        ("美國 CPI / 核心PCE", f"{bls.get('cpi', {}).get('yoy', '—')}% / {bea.get('core_pce', {}).get('yoy', '—')}%", f"Fed 基準利率 {effr:.2f}%" if effr else "Fed 目標 2.0%", RED),
+        ("美國 GDP / 就業", f"GDP {bea['gdp']['val']:+}%" if "gdp" in bea else "—", f"失業率 {bls.get('unemp', {}).get('val', '—')}%｜非農 {bls.get('nonfarm_k', {}).get('diff', 0):+.0f}K", BLUE),
+        ("台灣海關出口 YoY", f"{twm['export']['yoy']:+.1f}%" if "export" in twm else "—", f"資料月 {twm.get('export', {}).get('ym', '')}", RED),
+        ("半導體設備進口 YoY", f"{twm['semi_imp']['yoy']:+.1f}%" if "semi_imp" in twm else "—", "科技資本支出領先指標", GOLD),
+        ("台灣工業生產 / 外銷動向", f"{twm['ipi']['yoy']:+.1f}%" if "ipi" in twm else "—", f"外銷訂單動向指數 {twm.get('export_order', '—')}", GREEN),
+        ("台灣失業率 / M1B", f"{twm.get('unemp', '—')}%", f"M1B 貨幣年增 {twm['m1b']['yoy']:+.1f}%" if "m1b" in twm else "", PURPLE),
+    ]
+    for i, (ctitle, cval, csub, ccol) in enumerate(cards):
+        col_i, row_i = i % 2, 2 - (i // 2)
+        x0, y0 = 0.02 + col_i * 0.495, 0.04 + row_i * 0.32
+        ax.add_patch(FancyBboxPatch((x0, y0), 0.465, 0.27, boxstyle="round,pad=0.015,rounding_size=0.03", facecolor="#1e293b", edgecolor="#334155", linewidth=1.0))
+        ax.text(x0 + 0.025, y0 + 0.20, ctitle, color=MUTED, fontsize=9, fontweight="bold")
+        ax.text(x0 + 0.025, y0 + 0.105, str(cval), color=ccol, fontsize=13.5, fontweight="bold")
+        ax.text(x0 + 0.025, y0 + 0.03, csub, color=TXT, fontsize=8.2)
+
+    plt.tight_layout(rect=[0.01, 0.02, 0.99, 0.93])
+    p2 = out_dir / "macro_radar.png"
+    fig.savefig(p2, facecolor=BG)
+    plt.close(fig)
+    created.append(p2)
+    return created
+
+
+def _news_row(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "box", "layout": "vertical", "margin": "md", "paddingAll": "8px",
+        "backgroundColor": "#f8fafc", "cornerRadius": "8px",
+        "action": {"type": "uri", "uri": item["url"]},
+        "contents": [
+            {
+                "type": "box", "layout": "horizontal", "justifyContent": "center",
+                "backgroundColor": item.get("color", "#0284c7"), "cornerRadius": "4px",
+                "paddingStart": "6px", "paddingEnd": "6px", "paddingTop": "2px", "paddingBottom": "2px", "width": "88px",
+                "contents": [{"type": "text", "text": item["tag"], "size": "xxs", "weight": "bold", "color": "#ffffff", "align": "center", "wrap": False}],
+            },
+            {"type": "text", "text": item["title"], "size": "xs", "weight": "bold", "color": "#0f172a", "wrap": True, "maxLines": 2, "margin": "xs"},
+        ],
+    }
+
+
+def build_flex_carousel(data: dict[str, Any]) -> dict[str, Any]:
+    s = summarize_situation(data)
+    idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
+    twii, sox = _find(idx, "^TWII"), _find(idx, "^SOX")
+    vix, gold, oil = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F")
+    y10 = data["us_macro"].get("treasury", {}).get("y10")
+
+    def kpi_box(lbl: str, val: str, sub: str, col: str) -> dict[str, Any]:
+        return {
+            "type": "box", "layout": "vertical", "flex": 1, "paddingAll": "8px", "backgroundColor": "#f1f5f9", "cornerRadius": "8px",
+            "contents": [
+                {"type": "text", "text": lbl, "size": "xxs", "color": "#64748b"},
+                {"type": "text", "text": val, "size": "sm", "weight": "bold", "color": "#0f172a", "margin": "xs"},
+                {"type": "text", "text": sub, "size": "xxs", "weight": "bold", "color": col},
+            ],
+        }
+
+    b1 = {
+        "type": "bubble", "size": "mega",
+        "header": {
+            "type": "box", "layout": "vertical", "backgroundColor": s["color"], "paddingAll": "14px",
+            "contents": [
+                {"type": "text", "text": f"🧭 今日市場情勢總評｜{data['date_str']}", "color": "#ffffff", "size": "sm", "weight": "bold"},
+                {"type": "text", "text": s["level"], "color": "#ffffff", "size": "md", "weight": "bold", "margin": "xs"},
+                {"type": "text", "text": f"更新：{data['generated_at']} (往左滑看多元財經與戰爭新聞)", "color": "#f8fafc", "size": "xxs", "margin": "xs"},
+            ],
+        },
+        "body": {
+            "type": "box", "layout": "vertical", "spacing": "sm", "paddingAll": "14px",
+            "contents": [
+                {"type": "box", "layout": "horizontal", "spacing": "sm", "contents": [
+                    kpi_box("台股加權", f"{twii['price']:,.0f}" if twii else "—", _fmt_pct(twii["pct_1d"]) if twii else "—", "#dc2626" if (twii and (twii["pct_1d"] or 0) >= 0) else "#16a34a"),
+                    kpi_box("費城半導體", f"{sox['price']:,.0f}" if sox else "—", _fmt_pct(sox["pct_1d"]) if sox else "—", "#dc2626" if (sox and (sox["pct_1d"] or 0) >= 0) else "#16a34a"),
+                ]},
+                {"type": "box", "layout": "horizontal", "spacing": "sm", "contents": [
+                    kpi_box("美債 10Y", f"{y10:.2f}%" if y10 is not None else "—", f"利差 {data['us_macro'].get('treasury', {}).get('spread_10_2', 0):+.2f}%", "#0f172a"),
+                    kpi_box("恐慌 VIX", f"{vix['price']:.1f}" if vix else "—", _fmt_pct(vix["pct_1d"]) if vix else "—", "#dc2626" if (vix and (vix["price"] or 0) >= 20) else "#16a34a"),
+                ]},
+                {"type": "separator", "margin": "md"},
+                *[{"type": "text", "text": pt, "size": "xs", "color": "#1e293b", "wrap": True} for pt in s["points"]],
+                {"type": "box", "layout": "vertical", "margin": "md", "paddingAll": "10px", "backgroundColor": "#fef3c7", "cornerRadius": "8px",
+                 "contents": [{"type": "text", "text": f"💡 操作定調：{s['advice']}", "size": "xs", "weight": "bold", "color": "#92400e", "wrap": True}]},
+            ],
+        },
+    }
+
+    b2 = {
+        "type": "bubble", "size": "mega",
+        "header": {
+            "type": "box", "layout": "vertical", "backgroundColor": "#0f172a", "paddingAll": "14px",
+            "contents": [
+                {"type": "text", "text": "📰 多元財經焦點（點標題看全文）", "color": "#ffffff", "size": "sm", "weight": "bold"},
+                {"type": "text", "text": "總經央行・美股科技・台股・匯債・原物料", "color": "#94a3b8", "size": "xxs", "margin": "xs"},
+            ],
+        },
+        "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": [_news_row(n) for n in data["news"]["finance"]] or [{"type": "text", "text": "暫無最新財經快訊", "size": "xs", "color": "#64748b"}]},
+    }
+
+    hedge = "｜".join(p for p in [f"黃金 ${gold['price']:,.0f}({_fmt_pct(gold['pct_1d'])})" if gold else "", f"原油 ${oil['price']:.1f}({_fmt_pct(oil['pct_1d'])})" if oil else ""] if p)
+    b3 = {
+        "type": "bubble", "size": "mega",
+        "header": {
+            "type": "box", "layout": "vertical", "backgroundColor": "#7f1d1d", "paddingAll": "14px",
+            "contents": [
+                {"type": "text", "text": "🌍 戰爭與地緣政治雷達（點擊看全文）", "color": "#ffffff", "size": "sm", "weight": "bold"},
+                {"type": "text", "text": hedge or "中東・俄烏・台海・美中關稅即時監控", "color": "#fecaca", "size": "xxs", "margin": "xs"},
+            ],
+        },
+        "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": [_news_row(n) for n in data["news"]["war"]] or [{"type": "text", "text": "近期暫無重大新增戰事頭條", "size": "xs", "color": "#64748b"}]},
+    }
+
+    tw_txt = f"台股 {twii['price']:,.0f}({_fmt_pct(twii['pct_1d'])})" if twii else "台美戰情"
+    return {"type": "flex", "altText": f"{s['level']}｜{tw_txt}｜2張戰情圖表＋多元財經與戰爭新聞"[:390], "contents": {"type": "carousel", "contents": [b1, b2, b3]}}
+
+
+def build_breaking_alert(data: dict[str, Any]) -> list[dict[str, Any]] | None:
+    fresh_cut = data["ts"] - 4 * 3600
     reasons: list[str] = []
     for sym, name, th in [("^TWII", "台股加權", 2.5), ("^SOX", "費城半導體", 4.0), ("^GSPC", "S&P 500", 2.5)]:
         q = _find(data["markets"]["indices"], sym)
         if q and q.get("mkt_ts", 0) >= fresh_cut and q.get("pct_1d") is not None and abs(q["pct_1d"]) >= th:
-            reasons.append(f"• {name} 劇烈波動 {_fmt_pct(q['pct_1d'])}（現報 {_fmt_num(q['price'], 1)}）")
-    for sym, name, th in [("CL=F", "WTI 原油", 4.0), ("GC=F", "黃金期貨", 2.5), ("^VIX", "VIX 恐慌指數", 15.0)]:
+            reasons.append(f"• {name} 劇烈波動 {_fmt_pct(q['pct_1d'])}（{q['price']:,.1f}）")
+    for sym, name, th in [("CL=F", "WTI原油", 4.0), ("GC=F", "黃金", 2.5), ("^VIX", "VIX恐慌", 15.0)]:
         q = _find(data["markets"]["macro_assets"], sym)
         if q and q.get("mkt_ts", 0) >= fresh_cut and q.get("pct_1d") is not None and q["pct_1d"] >= th:
-            reasons.append(f"• {name} 急漲 {_fmt_pct(q['pct_1d'])}（現報 {_fmt_num(q['price'], 2)}）")
-    brk_news = data["news_pkg"]["breaking_3h"]
-    if not reasons and not brk_news:
+            reasons.append(f"• {name} 急漲 {_fmt_pct(q['pct_1d'])}（{q['price']:,.2f}）")
+    brk = data["news"]["breaking_4h"]
+    if not reasons and not brk:
         return None
-    lines = [f"🚨【突發重大情勢快訊】{data['generated_at']}", ""]
+    lines = [f"🚨【突發戰事／行情快訊】{data['generated_at']}", ""]
     if reasons:
-        lines.extend(["⚡【市場劇烈異動】", *reasons, ""])
-    if brk_news:
-        lines.append("🌍【即時重大地緣／戰爭／政策快訊】")
-        lines.extend(f"• [{n['tag']}] {n['title']}\n  {n['url']}" for n in brk_news)
-    return "\n".join(lines).strip()
+        lines.extend(["⚡ 市場急變：", *reasons, ""])
+    if brk:
+        lines.append("🌍 突發地緣／戰爭快訊：")
+        lines.extend(f"• [{n['tag']}] {n['title']}\n  {n['url']}" for n in brk)
+    return [{"type": "text", "text": "\n".join(lines).strip()}]
 
 
-def send_line(text: str) -> bool:
+def push_line_messages(messages: list[dict[str, Any]]) -> bool:
     token, user_id = os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "").strip(), os.getenv("LINE_USER_ID", "").strip()
     if not token:
         print("[LINE] 尚未設定 LINE_CHANNEL_ACCESS_TOKEN，略過推播。")
         return False
-    chunks, cur, cur_len = [], [], 0
-    for ln in text.splitlines():
-        if cur_len + len(ln) + 1 > 4500 and cur:
-            chunks.append("\n".join(cur))
-            cur, cur_len = [ln], len(ln)
-        else:
-            cur.append(ln)
-            cur_len += len(ln) + 1
-    if cur:
-        chunks.append("\n".join(cur))
-    messages = [{"type": "text", "text": c} for c in chunks[:5]]
     endpoint, payload, label = (
         ("https://api.line.me/v2/bot/message/push", {"to": user_id, "messages": messages}, "push")
         if user_id else
         ("https://api.line.me/v2/bot/message/broadcast", {"messages": messages}, "broadcast")
     )
-    req = urllib.request.Request(endpoint, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"}, method="POST")
+    req = urllib.request.Request(endpoint, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            print(f"[LINE] 推播成功（{label}，HTTP {resp.status}）")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            print(f"[LINE] 推播成功（{label}，HTTP {resp.status}，含 {len(messages)} 個物件）")
             return True
     except urllib.error.HTTPError as exc:
         print(f"[LINE] 推播失敗（HTTP {exc.code}）：{exc.read().decode('utf-8', errors='ignore')}")
         return False
 
 
-def send_email_if_configured(subject: str, text_body: str) -> bool:
-    user, pw = os.getenv("GMAIL_USER", "").strip(), os.getenv("GMAIL_APP_PASSWORD", "").strip()
-    to_raw = os.getenv("EMAIL_TO", user).strip()
-    if not user or not pw or not to_raw:
-        return False
-    recipients = [a.strip() for a in to_raw.split(",") if a.strip()]
-    msg = MIMEMultipart("alternative")
-    msg["From"], msg["To"], msg["Subject"] = f"每日財經雷達 <{user}>", ", ".join(recipients), Header(subject, "utf-8")
-    msg.attach(MIMEText(text_body, "plain", "utf-8"))
-    msg.attach(MIMEText(f"<pre style='font-family:sans-serif;line-height:1.6;white-space:pre-wrap;'>{html.escape(text_body)}</pre>", "html", "utf-8"))
-    try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=20) as srv:
-            srv.login(user, pw)
-            srv.sendmail(user, recipients, msg.as_string())
-        print("[Email] 寄送成功")
-        return True
-    except Exception as exc:
-        print(f"[Email] 寄送失敗：{exc}")
-        return False
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["morning", "afternoon", "all", "alert"], default="all")
-    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--mode", choices=["morning", "midday", "afternoon", "us_open", "all", "alert"], default="all")
+    parser.add_argument("--charts-dir", default="daily-report/charts")
+    parser.add_argument("--image-base-url", default="")
+    parser.add_argument("--generate-only", action="store_true")
+    parser.add_argument("--payload-file", default="/tmp/line_payload.json")
+    parser.add_argument("--send-payload", action="store_true")
     args = parser.parse_args()
+
+    if args.send_payload:
+        p = Path(args.payload_file)
+        if not p.exists():
+            print("[LINE] 無待發送 payload，結束。")
+            return
+        msgs = json.loads(p.read_text(encoding="utf-8"))
+        if not msgs:
+            return
+        if args.image_base_url and any(m.get("type") == "flex" for m in msgs):
+            base, ts = args.image_base_url.rstrip("/"), int(time.time())
+            img_msgs = [{"type": "image", "originalContentUrl": f"{base}/{fn}?v={ts}", "previewImageUrl": f"{base}/{fn}?v={ts}"} for fn in ("market_trend.png", "macro_radar.png")]
+            msgs = (img_msgs + [m for m in msgs if m.get("type") != "image"])[:5]
+        if not push_line_messages(msgs):
+            raise SystemExit(1)
+        return
+
     data = collect_all_data(mode=args.mode)
     if args.mode == "alert":
-        msg = format_breaking_alert(data)
-        if not msg:
-            print("[Alert] 目前無突發戰事／地緣或極端行情異動，維持靜音。")
+        msgs = build_breaking_alert(data)
+        if not msgs:
+            print("[Alert] 目前無突發戰事或極端行情異動，維持靜音。")
             return
-    else:
-        msg = format_line_report(data)
-    if args.dry_run:
-        print(msg)
+        if args.generate_only:
+            Path(args.payload_file).write_text(json.dumps(msgs, ensure_ascii=False), encoding="utf-8")
+            return
+        if not push_line_messages(msgs):
+            raise SystemExit(1)
         return
-    line_ok = send_line(msg)
-    send_email_if_configured(msg.splitlines()[0], msg)
-    if not line_ok:
+
+    generate_charts(data, Path(args.charts_dir))
+    msgs = [build_flex_carousel(data)]
+    if args.image_base_url:
+        base, ts = args.image_base_url.rstrip("/"), data["ts"]
+        msgs = [{"type": "image", "originalContentUrl": f"{base}/{fn}?v={ts}", "previewImageUrl": f"{base}/{fn}?v={ts}"} for fn in ("market_trend.png", "macro_radar.png")] + msgs
+
+    if args.generate_only:
+        Path(args.payload_file).write_text(json.dumps(msgs, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"[OK] 已生成 2 張高畫質圖表至 {args.charts_dir} 與 LINE Flex Payload 至 {args.payload_file}")
+        return
+    if not push_line_messages(msgs):
         raise SystemExit(1)
 
 
