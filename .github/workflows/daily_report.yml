@@ -2,23 +2,34 @@ name: Daily Market & Macro Report (LINE)
 
 on:
   schedule:
-    # 台灣時間 (UTC+8) 週一～週五 08:00 盤前 / 12:30 午盤 / 16:30 盤後 / 21:30 美股盤前
-    - cron: '0 0 * * 1-5'
-    - cron: '30 4 * * 1-5'
+    # 台灣時間 (UTC+8) 每天早上 09:30（UTC 01:30）-> 完整 3 張圖表（含每天輪替美國專題）＋互動卡片
+    - cron: '30 1 * * *'
+    # 台灣時間 (UTC+8) 週一～週五 下午 16:30（UTC 08:30）-> 台股盤後外資籌碼與收盤更新
     - cron: '30 8 * * 1-5'
-    - cron: '30 13 * * 1-5'
-    # 台灣時間 00:00 / 04:00 突發戰事與美股極端波動巡邏（平常靜音，有大事才通知）
+    # 台灣時間 (UTC+8) 週一～週五 00:00 / 04:00 -> 突發戰事與美股極端波動巡邏（平常靜音）
     - cron: '0 16,20 * * 1-5'
   workflow_dispatch:
     inputs:
       mode:
-        description: '選擇報告模式 (all=完整圖表+卡片, alert=突發戰事/波動檢查)'
+        description: '報告模式 (all=完整3圖+卡片, alert=突發檢查)'
         required: true
         default: 'all'
         type: choice
         options:
           - all
           - alert
+      theme:
+        description: '美國經濟專題圖 (auto=依星期自動輪替, 或手動指定主題)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - inflation
+          - labor
+          - yields
+          - growth
+          - debt_breadth
 
 permissions:
   contents: write
@@ -39,15 +50,18 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Determine report mode
+      - name: Determine mode and theme
         id: mode
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "report_mode=${{ github.event.inputs.mode }}" >> $GITHUB_OUTPUT
+            echo "theme=${{ github.event.inputs.theme }}" >> $GITHUB_OUTPUT
           elif [ "${{ github.event.schedule }}" = "0 16,20 * * 1-5" ]; then
             echo "report_mode=alert" >> $GITHUB_OUTPUT
+            echo "theme=auto" >> $GITHUB_OUTPUT
           else
             echo "report_mode=all" >> $GITHUB_OUTPUT
+            echo "theme=auto" >> $GITHUB_OUTPUT
           fi
 
       - name: Install chart engine and CJK fonts
@@ -57,21 +71,22 @@ jobs:
           sudo apt-get install -y -qq fonts-noto-cjk || sudo apt-get install -y -qq fonts-wqy-zenhei
           pip install -q matplotlib
 
-      - name: Fetch data and render high-res charts
+      - name: Fetch data and render 3 high-res charts
         run: |
           python3 daily-report/bot.py \
             --mode "${{ steps.mode.outputs.report_mode }}" \
+            --theme "${{ steps.mode.outputs.theme }}" \
             --generate-only \
             --charts-dir daily-report/charts \
             --payload-file /tmp/line_payload.json
 
-      - name: Publish chart images to GitHub for LINE preview
+      - name: Publish 3 chart images to GitHub for LINE preview
         id: publish
         if: steps.mode.outputs.report_mode != 'alert'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add daily-report/charts/market_trend.png daily-report/charts/macro_radar.png
+          git add daily-report/charts/market_trend.png daily-report/charts/macro_radar.png daily-report/charts/us_daily_focus.png
           if ! git diff --cached --quiet; then
             git commit -m "chore: update daily visual charts [skip ci]"
             git pull --rebase --autostash origin main || true
@@ -81,7 +96,7 @@ jobs:
           SHA=$(git rev-parse HEAD)
           echo "base_url=https://raw.githubusercontent.com/${{ github.repository }}/${SHA}/daily-report/charts" >> $GITHUB_OUTPUT
 
-      - name: Push charts & interactive cards to LINE
+      - name: Push 3 charts & interactive cards to LINE
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
