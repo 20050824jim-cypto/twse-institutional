@@ -41,44 +41,19 @@
     return [...map.values()];
   }
 
-  // 產生未來時間留白（仿 TradingView，可自由把最新資料拖到畫面中央觀察與往未來畫線）
-  function generateFutureSlots(lastRow, period) {
-    const out = [];
-    if (period === 'day') {
-      const dt = new Date(lastRow.d + 'T00:00:00Z');
-      let count = 0;
-      while (count < 260) {
-        dt.setUTCDate(dt.getUTCDate() + 1);
-        const wd = dt.getUTCDay();
-        if (wd === 0 || wd === 6) continue;
-        const s = dt.toISOString().slice(0, 10);
-        out.push({ d: s, label: s, empty: true });
-        count++;
-      }
-    } else if (period === 'week') {
-      const dt = new Date(lastRow.label + 'T00:00:00Z');
-      for (let i = 0; i < 104; i++) {
-        dt.setUTCDate(dt.getUTCDate() + 7);
-        const s = dt.toISOString().slice(0, 10);
-        out.push({ d: s, label: s, empty: true });
-      }
-    } else {
-      const [y, m] = lastRow.label.split('-').map(Number);
-      for (let i = 1; i <= 36; i++) {
-        const dt = new Date(Date.UTC(y, m - 1 + i, 1));
-        const s = dt.toISOString().slice(0, 7);
-        out.push({ d: s + '-01', label: s, empty: true });
-      }
-    }
-    return out;
+  // 右側保留隱形彈性緩衝格（一開始預設不顯示；放大後往左拖曳即可輕鬆把最新數據移到畫面中間觀察）
+  function buildRightBuffer(period) {
+    const count = period === 'day' ? 250 : period === 'week' ? 80 : 24;
+    return Array.from({ length: count }, () => ({ d: '', label: '', empty: true }));
   }
 
-  // ---- 狀態 ----
+  // ---- 狀態（預設顯示全部真實資料） ----
+  const STATE_KEY = 'twse-inst-state-v2';
   const state = Object.assign(
-    { who: 'fi', period: 'day', tPeriod: 'day', unit: 'yi', range: 6, index: true, cum: false, color: 'intl', log: false },
-    JSON.parse(localStorage.getItem('twse-inst-state') || '{}')
+    { who: 'fi', period: 'day', tPeriod: 'day', unit: 'yi', range: 0, index: true, cum: false, color: 'intl', log: false },
+    JSON.parse(localStorage.getItem(STATE_KEY) || '{}')
   );
-  const persist = () => localStorage.setItem('twse-inst-state', JSON.stringify(state));
+  const persist = () => localStorage.setItem(STATE_KEY, JSON.stringify(state));
   const yBounds = { 0: null, 1: null, 2: null };
   const colors = () => (state.color === 'tw' ? { buy: '#f6465d', sell: '#0ecb81' } : { buy: '#0ecb81', sell: '#f6465d' });
   const f2 = (v) => (v > 0 ? '+' : '') + v.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -123,18 +98,19 @@
   // ---- 圖表 ----
   const chartEl = $('#chart');
   const chart = echarts.init(chartEl, null, { renderer: 'canvas' });
-  let realSeries = []; // 真實資料列
-  let paddedSeries = []; // 真實資料 + 未來空白區
+  window.addEventListener('resize', () => chart.resize());
+  let realSeries = [];
+  let paddedSeries = [];
 
   function labelFor(r) {
+    if (r.empty) return '';
     if (state.period === 'week') return r.label.slice(0, 7).replace('-', '/') + ' W';
     return r.label;
   }
 
   function renderChart(keepZoom) {
     realSeries = aggregate(state.period);
-    const future = generateFutureSlots(realSeries.at(-1), state.period);
-    paddedSeries = [...realSeries, ...future];
+    paddedSeries = [...realSeries, ...buildRightBuffer(state.period)];
 
     const k = state.who;
     const c = colors();
@@ -226,24 +202,19 @@
       { notMerge: true }
     );
     renderTable();
-    requestAnimationFrame(renderDrawings);
   }
 
-  // 預設在右側自動保留 ~22% 未來留白空間，讓最新資料不會貼死右邊界
+  // 一開始或切換區間時只顯示真實資料範圍（不顯示多餘空白）；放大後往左拖就能把最新數據拉到正中央觀察
   function rangeZoom() {
     if (!realSeries.length) return { start: 0, end: 100 };
     const lastIdx = realSeries.length - 1;
-    let startIdx = 0;
-    if (state.range) {
-      const lastD = new Date(days.at(-1).d + 'T00:00:00Z');
-      lastD.setUTCMonth(lastD.getUTCMonth() - state.range);
-      const from = lastD.toISOString().slice(0, 10);
-      startIdx = realSeries.findIndex((r) => r.d >= from);
-      if (startIdx < 0) startIdx = 0;
-    }
-    const span = Math.max(12, lastIdx - startIdx);
-    const padRight = Math.min(paddedSeries.length - 1 - lastIdx, Math.max(4, Math.round(span * 0.24)));
-    return { startValue: startIdx, endValue: lastIdx + padRight };
+    if (!state.range) return { startValue: 0, endValue: lastIdx };
+    const lastD = new Date(days.at(-1).d + 'T00:00:00Z');
+    lastD.setUTCMonth(lastD.getUTCMonth() - state.range);
+    const from = lastD.toISOString().slice(0, 10);
+    let startIdx = realSeries.findIndex((r) => r.d >= from);
+    if (startIdx < 0) startIdx = 0;
+    return { startValue: startIdx, endValue: lastIdx };
   }
 
   // ---- 表格 (Coinglass 風格) ----
@@ -292,7 +263,7 @@
     $('#tbody').innerHTML = html;
   }
 
-  // ---- TradingView 風格縱軸／時間軸自由縮放與平移 ----
+  // ---- TradingView 風格縱軸／時間軸自由縮放與 2D 自由平移 ----
   const btnLog = $('#btnLog');
   const btnAuto = $('#btnAuto');
   const yAxisRightEl = $('#yAxisRight');
@@ -324,7 +295,6 @@
     ];
     chart.setOption({ yAxis: upd });
     syncAxisUi();
-    renderDrawings();
   }
 
   function scaleExtent(ext, factor, isLog) {
@@ -426,7 +396,6 @@
     xAxisDragEl.addEventListener('pointermove', (e) => {
       if (!xDrag) return;
       const dx = e.clientX - xDrag.x0;
-      // 往右拖拉寬（放大）、往左拖壓縮（看更長區間）
       const factor = Math.exp(-dx * 0.004);
       const mid = (xDrag.start0 + xDrag.end0) / 2;
       const minSpan = (8 / Math.max(1, paddedSeries.length)) * 100;
@@ -435,289 +404,24 @@
       if (s < 0) { en -= s; s = 0; }
       if (en > 100) { s = Math.max(0, s - (en - 100)); en = 100; }
       chart.dispatchAction({ type: 'dataZoom', start: s, end: en });
-      renderDrawings();
     });
     const end = () => { xDrag = null; xAxisDragEl.classList.remove('dragging'); };
     xAxisDragEl.addEventListener('pointerup', end);
     xAxisDragEl.addEventListener('pointercancel', end);
     xAxisDragEl.addEventListener('dblclick', () => {
       chart.dispatchAction({ type: 'dataZoom', ...rangeZoom() });
-      renderDrawings();
     });
   })();
 
-  // ---- 畫圖工具系統（仿 TradingView，鎖定真實數據座標） ----
-  const drawCanvas = $('#drawCanvas');
-  const ctx = drawCanvas.getContext('2d');
-  let activeTool = 'pan'; // pan | hline | trend | ray | rect | measure
-  let drawColor = '#ffffff';
-  let draft = null; // 繪製中的第二點預覽
-  let selectedId = null;
-
-  const DRAW_KEY = 'sss-drawings-v1';
-  let drawings = [];
-  try { drawings = JSON.parse(localStorage.getItem(DRAW_KEY) || '[]'); } catch { drawings = []; }
-  const saveDrawings = () => localStorage.setItem(DRAW_KEY, JSON.stringify(drawings));
-  const currentDrawings = () => drawings.filter((d) => d.period === state.period);
-
-  function setTool(tool) {
-    activeTool = tool;
-    draft = null;
-    document.querySelectorAll('#drawBar button[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
-    drawCanvas.classList.toggle('drawing', tool !== 'pan');
-    renderDrawings();
-  }
-
-  function resizeCanvas() {
-    const dpr = window.devicePixelRatio || 1;
-    const w = drawCanvas.clientWidth;
-    const h = drawCanvas.clientHeight;
-    if (drawCanvas.width !== Math.round(w * dpr) || drawCanvas.height !== Math.round(h * dpr)) {
-      drawCanvas.width = Math.round(w * dpr);
-      drawCanvas.height = Math.round(h * dpr);
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    return { w, h };
-  }
-
-  function yAxisForDraw() { return state.index ? 1 : 0; }
-
-  function dataToPx(pt, yIdx) {
-    try {
-      const p = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: yIdx }, [pt.x, pt.y]);
-      if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) return p;
-    } catch {}
-    return null;
-  }
-
-  function pxToData(px, py) {
-    const yIdx = yAxisForDraw();
-    try {
-      const p = chart.convertFromPixel({ xAxisIndex: 0, yAxisIndex: yIdx }, [px, py]);
-      if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) return { x: p[0], y: p[1], yIdx };
-    } catch {}
-    return null;
-  }
-
-  function drawPriceTag(y, val, bg, w, textColor = '#0b0e14') {
-    const txt = Math.round(val).toLocaleString();
-    ctx.font = '700 11px -apple-system, "Segoe UI", sans-serif';
-    const tw = ctx.measureText(txt).width + 12;
-    const tx = w - 80;
-    const th = 20;
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.roundRect(tx, y - th / 2, Math.max(tw, 62), th, 3);
-    ctx.fill();
-    ctx.fillStyle = textColor;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.fillText(txt, tx + 6, y + 0.5);
-  }
-
-  function renderOne(item, w, h, isDraft, isSel) {
-    const yIdx = item.yIdx ?? 1;
-    if (yIdx === 1 && !state.index) return;
-    const plotL = 70, plotR = w - 82, plotT = 40, plotB = h - 80;
-    const p1 = dataToPx(item.p1, yIdx);
-    const p2 = item.p2 ? dataToPx(item.p2, yIdx) : null;
-    if (!p1) return;
-
-    ctx.save();
-    // 繪圖區裁剪（線條不溢出座標軸外）
-    ctx.beginPath();
-    ctx.rect(plotL, plotT, plotR - plotL, plotB - plotT);
-    ctx.clip();
-
-    ctx.strokeStyle = item.color;
-    ctx.lineWidth = isSel ? 2.5 : 1.7;
-    if (isDraft) ctx.setLineDash([5, 4]);
-
-    if (item.type === 'hline') {
-      ctx.beginPath();
-      ctx.moveTo(plotL, p1[1]);
-      ctx.lineTo(plotR, p1[1]);
-      ctx.stroke();
-    } else if ((item.type === 'trend' || item.type === 'ray') && p2) {
-      let x2 = p2[0], y2 = p2[1];
-      if (item.type === 'ray') {
-        const dx = p2[0] - p1[0], dy = p2[1] - p1[1];
-        if (Math.hypot(dx, dy) > 2) {
-          const scale = 4000 / Math.hypot(dx, dy);
-          x2 = p1[0] + dx * scale;
-          y2 = p1[1] + dy * scale;
-        }
-      }
-      ctx.beginPath();
-      ctx.moveTo(p1[0], p1[1]);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-      for (const pt of [p1, p2]) {
-        ctx.fillStyle = isSel ? '#f0b90b' : item.color;
-        ctx.beginPath();
-        ctx.arc(pt[0], pt[1], isSel ? 4.5 : 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (item.type === 'rect' && p2) {
-      const rx = Math.min(p1[0], p2[0]), ry = Math.min(p1[1], p2[1]);
-      const rw = Math.abs(p2[0] - p1[0]), rh = Math.abs(p2[1] - p1[1]);
-      ctx.fillStyle = item.color + '22';
-      ctx.fillRect(rx, ry, rw, rh);
-      ctx.strokeRect(rx, ry, rw, rh);
-    } else if (item.type === 'measure' && p2) {
-      const rx = Math.min(p1[0], p2[0]), ry = Math.min(p1[1], p2[1]);
-      const rw = Math.abs(p2[0] - p1[0]), rh = Math.abs(p2[1] - p1[1]);
-      const up = item.p2.y >= item.p1.y;
-      const col = up ? colors().buy : colors().sell;
-      ctx.fillStyle = col + '24';
-      ctx.strokeStyle = col;
-      ctx.fillRect(rx, ry, rw, rh);
-      ctx.strokeRect(rx, ry, rw, rh);
-
-      const diff = item.p2.y - item.p1.y;
-      const pct = item.p1.y ? (diff / Math.abs(item.p1.y)) * 100 : 0;
-      const bars = Math.abs(Math.round(item.p2.x - item.p1.x));
-      const unitTxt = yIdx === 1 ? '點' : '億';
-      const label = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}${unitTxt} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)  |  ${bars} ${PERIOD[state.period]}`;
-      ctx.font = '600 12px -apple-system, "Segoe UI", sans-serif';
-      const bw = ctx.measureText(label).width + 18;
-      const bx = Math.max(plotL + 6, Math.min(plotR - bw - 6, (p1[0] + p2[0]) / 2 - bw / 2));
-      const by = up ? Math.max(plotT + 6, ry - 30) : Math.min(plotB - 30, ry + rh + 6);
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.roundRect(bx, by, bw, 24, 5);
-      ctx.fill();
-      ctx.fillStyle = '#0b0e14';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, bx + bw / 2, by + 12.5);
-    }
-    ctx.restore();
-
-    // 水平線在右側價格軸畫上 TradingView 風格精準價格標籤
-    if (item.type === 'hline' && yIdx === 1 && p1[1] >= plotT && p1[1] <= plotB) {
-      drawPriceTag(p1[1], item.p1.y, item.color, w, item.color === '#f6465d' ? '#fff' : '#0b0e14');
-    }
-  }
-
-  function renderDrawings() {
-    const { w, h } = resizeCanvas();
-    ctx.clearRect(0, 0, w, h);
-
-    // 仿 TradingView 淡淡背景浮水印
-    ctx.save();
-    ctx.fillStyle = 'rgba(255,255,255,0.035)';
-    ctx.font = '700 44px -apple-system, "Segoe UI", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`TAIEX · ${WHO[state.who]} · ${PERIOD[state.period]}`, (70 + w - 82) / 2, (40 + h - 80) / 2);
-    ctx.restore();
-
-    // 右側最新收盤價標籤（仿 TradingView 即時價位條）
-    if (state.index && realSeries.length) {
-      const last = realSeries.at(-1);
-      if (last.ix != null) {
-        const lp = dataToPx({ x: realSeries.length - 1, y: last.ix }, 1);
-        if (lp && lp[1] >= 40 && lp[1] <= h - 80) {
-          ctx.save();
-          ctx.strokeStyle = 'rgba(240, 185, 11, 0.35)';
-          ctx.setLineDash([3, 3]);
-          ctx.beginPath();
-          ctx.moveTo(70, lp[1]);
-          ctx.lineTo(w - 82, lp[1]);
-          ctx.stroke();
-          ctx.restore();
-          drawPriceTag(lp[1], last.ix, '#f0b90b', w, '#0b0e14');
-        }
-      }
-    }
-
-    for (const item of currentDrawings()) {
-      renderOne(item, w, h, false, item.id === selectedId);
-    }
-    if (draft) renderOne(draft, w, h, true, false);
-  }
-
-  chart.on('dataZoom', renderDrawings);
-  chart.on('finished', renderDrawings);
-  window.addEventListener('resize', () => { chart.resize(); renderDrawings(); });
-
-  // 畫布滑鼠操作（畫線模式）
-  drawCanvas.addEventListener('pointerdown', (e) => {
-    if (activeTool === 'pan' || e.button !== 0) return;
-    const rect = drawCanvas.getBoundingClientRect();
-    const px = e.clientX - rect.left, py = e.clientY - rect.top;
-    if (px < 70 || px > rect.width - 82 || py < 40 || py > rect.height - 80) return;
-    const pt = pxToData(px, py);
-    if (!pt) return;
-
-    if (activeTool === 'hline') {
-      const item = { id: Date.now() + Math.random(), period: state.period, type: 'hline', color: drawColor, yIdx: pt.yIdx, p1: { x: pt.x, y: pt.y } };
-      drawings.push(item);
-      selectedId = item.id;
-      saveDrawings();
-      renderDrawings();
-      return;
-    }
-
-    if (!draft) {
-      draft = { id: Date.now() + Math.random(), period: state.period, type: activeTool, color: drawColor, yIdx: pt.yIdx, p1: { x: pt.x, y: pt.y }, p2: { x: pt.x, y: pt.y } };
-    } else {
-      draft.p2 = { x: pt.x, y: pt.y };
-      drawings.push(draft);
-      selectedId = draft.id;
-      draft = null;
-      saveDrawings();
-    }
-    renderDrawings();
-  });
-
-  drawCanvas.addEventListener('pointermove', (e) => {
-    if (!draft) return;
-    const rect = drawCanvas.getBoundingClientRect();
-    const pt = pxToData(e.clientX - rect.left, e.clientY - rect.top);
-    if (pt) {
-      draft.p2 = { x: pt.x, y: pt.y };
-      renderDrawings();
-    }
-  });
-
-  // 移動模式下：點選線條可選取（方便按 Delete 刪除），按住上下拖曳時柱狀圖＋指數＋線條一起移動
-  function hitTestDrawing(px, py) {
-    const { w, h } = { w: drawCanvas.clientWidth, h: drawCanvas.clientHeight };
-    const list = currentDrawings().slice().reverse();
-    for (const item of list) {
-      const yIdx = item.yIdx ?? 1;
-      const p1 = dataToPx(item.p1, yIdx);
-      const p2 = item.p2 ? dataToPx(item.p2, yIdx) : null;
-      if (!p1) continue;
-      if (item.type === 'hline' && Math.abs(py - p1[1]) < 8) return item.id;
-      if ((item.type === 'trend' || item.type === 'ray') && p2) {
-        const dx = p2[0] - p1[0], dy = p2[1] - p1[1], len2 = dx * dx + dy * dy;
-        if (len2 > 0) {
-          let t = ((px - p1[0]) * dx + (py - p1[1]) * dy) / len2;
-          t = item.type === 'ray' ? Math.max(0, t) : Math.max(0, Math.min(1, t));
-          if (Math.hypot(px - (p1[0] + t * dx), py - (p1[1] + t * dy)) < 9) return item.id;
-        }
-      }
-      if ((item.type === 'rect' || item.type === 'measure') && p2) {
-        const rx1 = Math.min(p1[0], p2[0]), rx2 = Math.max(p1[0], p2[0]);
-        const ry1 = Math.min(p1[1], p2[1]), ry2 = Math.max(p1[1], p2[1]);
-        if (px >= rx1 - 6 && px <= rx2 + 6 && py >= ry1 - 6 && py <= ry2 + 6) return item.id;
-      }
-    }
-    return null;
-  }
-
+  // 主圖區按住拖曳時：水平由 ECharts dataZoom 平移（可把最新資料往左拉到正中間）；
+  // Auto 開啟時純左右平移不會誤鎖定縱軸；上下明顯拖曳（或手動調整過縱軸後）即啟用完整 2D 自由平移（柱狀圖＋指數＋累計線同步）
   let chartPan = null;
   chartEl.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || activeTool !== 'pan') return;
+    if (e.button !== 0) return;
     const rect = chartEl.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     if (x < 70 || x > rect.width - 82 || y < 40 || y > rect.height - 80) return;
-    selectedId = hitTestDrawing(x, y);
-    renderDrawings();
     chartPan = {
       x0: e.clientX,
       y0: e.clientY,
@@ -733,41 +437,23 @@
     const dx = e.clientX - chartPan.x0;
     const dy = e.clientY - chartPan.y0;
     if (!chartPan.active) {
-      if (Math.abs(dy) < 8) return;
+      if (Math.abs(dy) < 28 || Math.abs(dy) < Math.abs(dx) * 1.35) return;
       chartPan.active = true;
+      chartPan.y0 = e.clientY;
+      chartPan.ext0 = getAxisExtent(0);
+      chartPan.ext1 = state.index ? getAxisExtent(1) : null;
+      chartPan.ext2 = state.cum ? getAxisExtent(2) : null;
+      return;
     }
-    if (Math.abs(dy) < 2) return;
-    yBounds[0] = panExtent(chartPan.ext0, dy, chartPan.h, false);
-    if (chartPan.ext1) yBounds[1] = panExtent(chartPan.ext1, dy, chartPan.h, state.log);
-    if (chartPan.ext2) yBounds[2] = panExtent(chartPan.ext2, dy, chartPan.h, false);
+    const moveY = e.clientY - chartPan.y0;
+    if (Math.abs(moveY) < 2) return;
+    yBounds[0] = panExtent(chartPan.ext0, moveY, chartPan.h, false);
+    if (chartPan.ext1) yBounds[1] = panExtent(chartPan.ext1, moveY, chartPan.h, state.log);
+    if (chartPan.ext2) yBounds[2] = panExtent(chartPan.ext2, moveY, chartPan.h, false);
     applyYBounds();
   });
   window.addEventListener('pointerup', () => { chartPan = null; });
   window.addEventListener('pointercancel', () => { chartPan = null; });
-
-  // 工具列事件
-  document.querySelectorAll('#drawBar button[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
-  document.querySelectorAll('#drawColors button').forEach((b) => (b.onclick = () => {
-    drawColor = b.dataset.c;
-    document.querySelectorAll('#drawColors button').forEach((x) => x.classList.toggle('active', x === b));
-  }));
-  $('#btnUndo').onclick = () => {
-    for (let i = drawings.length - 1; i >= 0; i--) {
-      if (drawings[i].period === state.period) { drawings.splice(i, 1); break; }
-    }
-    saveDrawings(); renderDrawings();
-  };
-  $('#btnDelSel').onclick = () => {
-    if (!selectedId) return;
-    drawings = drawings.filter((d) => d.id !== selectedId);
-    selectedId = null;
-    saveDrawings(); renderDrawings();
-  };
-  $('#btnClearDraw').onclick = () => {
-    drawings = drawings.filter((d) => d.period !== state.period);
-    selectedId = null; draft = null;
-    saveDrawings(); renderDrawings();
-  };
 
   btnAuto.onclick = () => { yBounds[0] = null; yBounds[1] = null; yBounds[2] = null; applyYBounds(); };
   btnLog.onclick = () => {
@@ -783,20 +469,24 @@
     document.querySelectorAll(`${groupSel} button`).forEach((b) => b.classList.toggle('active', b.dataset[attr] == val));
   }
   function setWho(w) {
-    state.who = w; persist();
+    state.who = w;
+    yBounds[0] = null; yBounds[2] = null;
+    persist();
     activate('#whoTabs', 'who', w);
-    renderCards(); renderChart(true);
+    renderCards(); renderChart(true); syncAxisUi();
   }
   document.querySelectorAll('#whoTabs button').forEach((b) => (b.onclick = () => setWho(b.dataset.who)));
   document.querySelectorAll('#periodTabs button').forEach((b) => (b.onclick = () => {
-    state.period = b.dataset.p; draft = null; selectedId = null;
+    state.period = b.dataset.p;
     yBounds[0] = null; yBounds[1] = null; yBounds[2] = null;
     persist(); activate('#periodTabs', 'p', state.period); renderChart(false); syncAxisUi();
   }));
   document.querySelectorAll('#rangeTabs button').forEach((b) => (b.onclick = () => {
-    state.range = +b.dataset.r; persist(); activate('#rangeTabs', 'r', state.range);
+    state.range = +b.dataset.r;
+    yBounds[0] = null; yBounds[1] = null; yBounds[2] = null;
+    persist(); activate('#rangeTabs', 'r', state.range);
+    applyYBounds();
     chart.dispatchAction({ type: 'dataZoom', ...rangeZoom() });
-    renderDrawings();
   }));
   $('#optIndex').onchange = (e) => { state.index = e.target.checked; persist(); renderChart(true); syncAxisUi(); };
   $('#optCum').onchange = (e) => { state.cum = e.target.checked; persist(); renderChart(true); };
@@ -819,8 +509,8 @@
     panel.classList.toggle('fullscreen', on);
     document.body.classList.toggle('no-scroll', on);
     fsBtn.textContent = on ? '✕ 退出全螢幕' : '⛶ 全螢幕';
-    requestAnimationFrame(() => { chart.resize(); renderDrawings(); });
-    setTimeout(() => { chart.resize(); renderDrawings(); }, 150);
+    requestAnimationFrame(() => chart.resize());
+    setTimeout(() => chart.resize(), 120);
   }
   fsBtn.onclick = async () => {
     if (!isFs) {
@@ -838,16 +528,7 @@
     else if (document.fullscreenElement === panel) applyFs(true);
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      if (draft) { draft = null; renderDrawings(); }
-      else if (activeTool !== 'pan') setTool('pan');
-      else if (isFs) applyFs(false);
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
-      drawings = drawings.filter((d) => d.id !== selectedId);
-      selectedId = null; saveDrawings(); renderDrawings();
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-      $('#btnUndo').click();
-    }
+    if (e.key === 'Escape' && isFs) applyFs(false);
   });
 
   // 初始化
