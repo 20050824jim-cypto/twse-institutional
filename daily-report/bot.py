@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """
-視覺化圖表＋每日輪替美國經濟專題＋LINE 互動卡片戰情室 v4（單檔版）
+視覺化圖表＋每日輪替美國經濟專題＋LINE 互動卡片＋白話盤勢經濟解說 v5（單檔版）
+每次發送（共 5 個 LINE 物件，只扣 1 則免費額度）：
+  1. market_trend.png   ：台美大盤走勢＋月季線＋VIX油金戰爭避險＋台股法人籌碼
+  2. macro_radar.png    ：台灣經濟數據照舊（景氣五色燈號、PMI/領先÷落後）＋美債2Y/10Y＋台美核心KPI
+  3. us_daily_focus.png ：每日輪替「美國深度經濟專題圖」（週一通膨 / 週二就業 / 週三美債曲線 / 週四GDP消費 / 週五國債廣度）
+  4. LINE Flex 3張互動卡片：今日情勢總評 ＋ 6 則多元財經 ＋ 5 則戰爭與地緣政治快訊
+  5. 🎙️ 今日盤勢與經濟局勢白話解說：針對大盤技術位階、籌碼、台美經濟、戰爭風險與操作策略的完整文字闡述
 """
 from __future__ import annotations
 
@@ -110,8 +116,11 @@ def fetch_yahoo_series(symbol: str, label: str) -> dict[str, Any]:
         ma20_s = [sum(closes[max(0, i - 19): i + 1]) / len(closes[max(0, i - 19): i + 1]) for i in range(len(closes))]
         ma60_s = [sum(closes[max(0, i - 59): i + 1]) / len(closes[max(0, i - 59): i + 1]) for i in range(len(closes))]
         ma20, ma60 = (ma20_s[-1] if len(closes) >= 20 else None), (ma60_s[-1] if len(closes) >= 60 else None)
+        high_6m = max(closes) if closes else None
+        dd_6m = ((price - high_6m) / high_6m * 100.0) if (price is not None and high_6m) else None
         return {
             "symbol": symbol, "label": label, "price": price, "pct_1d": pct_1d, "pct_5d": pct_5d,
+            "ma20": ma20, "ma60": ma60, "dd_6m": dd_6m,
             "bias_20": ((price - ma20) / ma20 * 100.0) if (price is not None and ma20) else None,
             "bias_60": ((price - ma60) / ma60 * 100.0) if (price is not None and ma60) else None,
             "dates": dates, "closes": closes, "ma20_series": ma20_s, "ma60_series": ma60_s,
@@ -523,6 +532,10 @@ def _fmt_pct(v: float | None) -> str:
     return "—" if v is None else f"{'+' if v > 0 else ''}{v:.2f}%"
 
 
+def _fmt_num(v: float | int | None, fmt: str = "+.1f", suffix: str = "") -> str:
+    return "—" if v is None else f"{v:{fmt}}{suffix}"
+
+
 def summarize_situation(data: dict[str, Any]) -> dict[str, Any]:
     idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
     twii, sox = _find(idx, "^TWII"), _find(idx, "^SOX")
@@ -559,22 +572,200 @@ def summarize_situation(data: dict[str, Any]) -> dict[str, Any]:
     bls, bea, fis, tr = us_m.get("bls", {}), us_m.get("bea", {}), us_m.get("fiscal", {}), us_m.get("treasury", {})
     tk = data["theme_key"]
     if tk == "inflation":
-        lines.append(f"🇺🇸 通膨焦點：CPI {bls.get('cpi', {}).get('yoy', '—')}%・PPI {bls.get('ppi', {}).get('yoy', '—')}%・核心PCE {bea.get('core_pce', {}).get('yoy', '—')}%・時薪 {bls.get('wage', {}).get('yoy', '—')}%")
+        lines.append(f"🇺🇸 通膨焦點：CPI {_fmt_num(bls.get('cpi', {}).get('yoy'), '.2f', '%')}・PPI {_fmt_num(bls.get('ppi', {}).get('yoy'), '.2f', '%')}・核心PCE {_fmt_num(bea.get('core_pce', {}).get('yoy'), '.2f', '%')}・時薪 {_fmt_num(bls.get('wage', {}).get('yoy'), '.2f', '%')}")
     elif tk == "labor":
-        lines.append(f"🇺🇸 就業焦點：失業率 {bls.get('unemp', {}).get('val', '—')}%・非農 {bls.get('nonfarm_k', {}).get('diff', 0):+.0f}K・JOLTS職缺 {bls.get('jolts_m', {}).get('val', '—')}M")
+        lines.append(f"🇺🇸 就業焦點：失業率 {_fmt_num(bls.get('unemp', {}).get('val'), '.1f', '%')}・非農 {_fmt_num(bls.get('nonfarm_k', {}).get('diff'), '+.0f', 'K')}・JOLTS職缺 {_fmt_num(bls.get('jolts_m', {}).get('val'), '.2f', 'M')}")
     elif tk == "yields":
-        lines.append(f"🇺🇸 利率焦點：10Y {tr.get('y10', '—')}%・2Y {tr.get('y2', '—')}%・10Y-2Y {tr.get('spread_10_2', 0):+.2f}%・EFFR {us_m.get('rates', {}).get('effr', '—')}%")
+        lines.append(f"🇺🇸 利率焦點：10Y {_fmt_num(tr.get('y10'), '.2f', '%')}・2Y {_fmt_num(tr.get('y2'), '.2f', '%')}・10Y-2Y {_fmt_num(tr.get('spread_10_2'), '+.2f', '%')}・EFFR {_fmt_num(us_m.get('rates', {}).get('effr'), '.2f', '%')}")
     elif tk == "growth":
-        lines.append(f"🇺🇸 消費成長：實質GDP {bea.get('gdp', {}).get('val', '—'):+}%・個人消費 {bea.get('consumption', {}).get('val', '—'):+}%・儲蓄率 {bea.get('saving_rate', {}).get('val', '—')}%")
+        lines.append(f"🇺🇸 消費成長：實質GDP {_fmt_num(bea.get('gdp', {}).get('val'), '+.1f', '%')}・個人消費 {_fmt_num(bea.get('consumption', {}).get('val'), '+.1f', '%')}・儲蓄率 {_fmt_num(bea.get('saving_rate', {}).get('val'), '.1f', '%')}")
     else:
         rut = _find(idx, "^RUT")
-        lines.append(f"🇺🇸 財政廣度：美債總額 ${fis.get('debt_t', '—')}兆・平均利率 {fis.get('avg_rate', '—')}%・羅素2000 {_fmt_pct(rut['pct_1d']) if rut else '—'}")
+        lines.append(f"🇺🇸 財政廣度：美債總額 ${_fmt_num(fis.get('debt_t'), '.2f', '兆')}・平均利率 {_fmt_num(fis.get('avg_rate'), '.2f', '%')}・羅素2000 {_fmt_pct(rut['pct_1d']) if rut else '—'}")
 
     war_regs = list(dict.fromkeys(w["tag"] for w in data["news"]["war"]))[:3]
     lines.append("🌍 戰爭避險：" + "・".join(x for x in [f"VIX {vix['price']:.1f}" if vix and vix.get("price") else "", f"金 {_fmt_pct(gold['pct_1d'])}" if gold else "", f"油 ${oil['price']:.0f}" if oil and oil.get("price") else "", f"焦點:{'、'.join(war_regs)}" if war_regs else "暫無升級"] if x))
-    return {"level": level, "color": color, "advice": advice, "points": lines}
+    return {"level": level, "color": color, "advice": advice, "points": lines, "risk": risk}
 
 
+# ===========================================================================
+# 🆕 白話盤勢與經濟局勢解說生成器（文字闡述，搭配 3 張圖表一起讀）
+# ===========================================================================
+def build_narrative_commentary(data: dict[str, Any]) -> str:
+    s = summarize_situation(data)
+    idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
+    twii, tsmc, gspc, sox, tsm_adr, rut = (
+        _find(idx, "^TWII"), _find(idx, "2330.TW"), _find(idx, "^GSPC"),
+        _find(idx, "^SOX"), _find(idx, "TSM"), _find(idx, "^RUT"),
+    )
+    vix, gold, oil, twd = _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F"), _find(mac, "TWD=X")
+    twse, taifex, tw_m, us_m = data["twse"], data["taifex"], data["tw_macro"], data["us_macro"]
+    bls, bea, tr, fis = us_m.get("bls", {}), us_m.get("bea", {}), us_m.get("treasury", {}), us_m.get("fiscal", {})
+    hour_tw = datetime.fromtimestamp(data["ts"], tz=TZ_TW).hour
+    session_tag = "早盤前瞻" if hour_tw < 14 else "盤後解讀"
+
+    # 1. 股票盤面解讀（台股技術＋台積電＋美股連動＋法人籌碼與匯率）
+    stock_paras: list[str] = []
+    if twii:
+        p, m20, m60 = twii["price"], twii.get("ma20"), twii.get("ma60")
+        p1, p5, dd = twii.get("pct_1d"), twii.get("pct_5d"), twii.get("dd_6m")
+        tsmc_s = f"，權值指標台積電報 {tsmc['price']:,.0f} 元（{_fmt_pct(tsmc['pct_1d'])}）" if tsmc else ""
+        if m20 and m60 and p < m20 and p < m60:
+            reb = f"近 5 日雖出現 {_fmt_pct(p5)} 反彈，" if (p5 or 0) >= 2.0 else f"近 5 日走勢 {_fmt_pct(p5)}，"
+            stock_paras.append(
+                f"台股加權目前收 {p:,.0f} 點（日 {_fmt_pct(p1)}、距半年高點回檔 {_fmt_pct(dd)}）{tsmc_s}，整體仍落在月線（{m20:,.0f}）與季線（{m60:,.0f}）下方的修正架構。{reb}短線先以「跌深反彈」看待，後續必須帶量站回月線 {m20:,.0f} 點之上，盤勢才有機會轉強。"
+            )
+        elif m20 and m60 and p >= m60 and p < m20:
+            stock_paras.append(
+                f"台股收 {p:,.0f} 點（日 {_fmt_pct(p1)}）{tsmc_s}，雖跌破月線（{m20:,.0f}）但仍守在季線（{m60:,.0f}）上方，屬於中期多頭中的高檔震盪整理盤，季線可視為波段關鍵防守位。"
+            )
+        elif m20 and m60:
+            stock_paras.append(
+                f"台股收 {p:,.0f} 點（日 {_fmt_pct(p1)}）{tsmc_s}，穩站月線（{m20:,.0f}）與季線（{m60:,.0f}）之上，維持多頭排列格局，只要不爆量跌破月線都可偏多看待。"
+            )
+        else:
+            stock_paras.append(f"台股加權最新報 {p:,.0f} 點（日 {_fmt_pct(p1)}）{tsmc_s}。")
+
+    if sox and gspc:
+        sox_1d, gspc_1d = sox.get("pct_1d") or 0, gspc.get("pct_1d") or 0
+        adr_s = f"、台積電 ADR {_fmt_pct(tsm_adr['pct_1d'])}" if tsm_adr else ""
+        if sox_1d >= 2.0:
+            pos_note = "不過費半本身仍壓在季線之下，若早盤開高切忌盲目追價，先看權值股能否延續買氣。" if (sox.get("bias_60") or 0) < 0 else "科技多頭氣勢強勁，有助帶動台股電子權值續攻。"
+            stock_paras.append(f"美股連動面，隔夜 S&P 500 {_fmt_pct(gspc_1d)}、費城半導體大漲 {_fmt_pct(sox_1d)}{adr_s}，明顯提振市場情緒；{pos_note}")
+        elif sox_1d <= -2.0:
+            stock_paras.append(f"美股隔夜承壓，S&P 500 {_fmt_pct(gspc_1d)}、費半重挫 {_fmt_pct(sox_1d)}{adr_s}，台股電子權值短線賣壓較重，建議先等盤中量縮止穩再評估。")
+        else:
+            stock_paras.append(f"美股隔夜走勢平穩（S&P 500 {_fmt_pct(gspc_1d)}、費半 {_fmt_pct(sox_1d)}{adr_s}），台股盤面將回歸內外資籌碼角力。")
+
+    f_spot = twse.get("institutional", {}).get("foreign")
+    t_spot = twse.get("institutional", {}).get("trust")
+    f_oi = taifex.get("tx_oi", {}).get("外資及陸資", {}).get("net_oi")
+    pcr = taifex.get("pcr", {}).get("oi_ratio")
+    m_diff = twse.get("margin", {}).get("diff_bn")
+    twd_s = f"搭配台幣匯率報 {twd['price']:.2f} 元（{'偏弱反映外資匯出壓力' if twd['price'] >= 32.3 else '相對持穩'}），" if twd and twd.get("price") else ""
+
+    if f_spot is not None and f_oi is not None:
+        if f_spot < -100 and f_oi <= -35000:
+            trust_note = f"投信雖逢低承接 +{t_spot:.0f} 億護盤，" if (t_spot or 0) > 15 else ""
+            marg_note = f"所幸融資同步減肥 {m_diff:+.1f} 億清洗浮額，" if (m_diff or 0) < -10 else ""
+            pcr_note = f"選擇權 P/C 比僅 {pcr:.1f}%（偏空），" if (pcr is not None and pcr < 85) else ""
+            stock_paras.append(
+                f"籌碼面是目前最大壓力：外資現貨賣超 {abs(f_spot):.0f} 億，台指期更握有 {abs(f_oi):,} 口巨額淨空單，{pcr_note}{twd_s}{trust_note}{marg_note}屬於標準「外資避險偏空、內資逢低承接」的土洋對作盤，在外資空單明顯回補前，大盤上檔容易遇壓。"
+            )
+        elif f_spot > 100 and f_oi > -20000:
+            stock_paras.append(
+                f"籌碼面明顯轉多：外資現貨回補 +{f_spot:.0f} 億、期貨淨口數 {f_oi:+,d} 口，{twd_s}外資資金回流有助大盤站穩腳步。"
+            )
+        else:
+            t_txt = f"、投信 {t_spot:+.0f} 億" if t_spot is not None else ""
+            stock_paras.append(
+                f"籌碼面暫屬中性：外資現貨 {f_spot:+.0f} 億{t_txt}，外資台指期淨口數 {f_oi:+,d} 口，{twd_s}後續緊盯外資空單是否收斂。"
+            )
+    elif f_oi is not None:
+        tone = "避險空單水位偏高，指數上攻仍有阻力" if f_oi <= -35000 else "期貨籌碼結構相對平穩"
+        pcr_note = f"、選擇權 P/C 比 {pcr:.1f}%" if pcr is not None else ""
+        stock_paras.append(f"期權籌碼方面，外資台指期淨口數 {f_oi:+,d} 口{pcr_note}，{twd_s}{tone}。")
+
+    # 2. 經濟局勢解說（美國＋台灣＋今日輪替專題白話翻譯）
+    macro_paras: list[str] = []
+    cpi_v, ppi_v, pce_v = bls.get("cpi", {}).get("yoy"), bls.get("ppi", {}).get("yoy"), bea.get("core_pce", {}).get("yoy")
+    gdp_v, unemp_v, nf_v, y10 = bea.get("gdp", {}).get("val"), bls.get("unemp", {}).get("val"), bls.get("nonfarm_k", {}).get("diff"), tr.get("y10")
+    if y10 is not None:
+        growth_bits = "、".join(x for x in [
+            f"實質 GDP {_fmt_num(gdp_v, '+.1f', '%')}" if gdp_v is not None else "",
+            f"失業率 {_fmt_num(unemp_v, '.1f', '%')}" if unemp_v is not None else "",
+            f"非農 {_fmt_num(nf_v, '+.0f', 'K')}" if nf_v is not None else "",
+        ] if x)
+        infl_bits = "、".join(x for x in [
+            f"CPI {_fmt_num(cpi_v, '.2f', '%')}" if cpi_v is not None else "",
+            f"核心 PCE {_fmt_num(pce_v, '.2f', '%')}" if pce_v is not None else "",
+            f"上游 PPI {_fmt_num(ppi_v, '.2f', '%')}" if ppi_v is not None else "",
+        ] if x)
+        if (ppi_v or 0) >= 3.5 or (cpi_v or 0) >= 3.0 or (pce_v or 0) >= 2.8:
+            macro_paras.append(
+                f"美國經濟目前並非衰退問題（{growth_bits or '基本面尚穩'}），真正的核心壓力是「通膨黏著甚至回溫」——{infl_bits}，這直接把 10 年期美債殖利率推到 {y10:.2f}% 高檔，壓縮聯準會降息空間並牽制科技股估值。"
+            )
+        elif (unemp_v or 0) >= 4.5:
+            macro_paras.append(f"美國就業市場出現降溫（失業率升至 {unemp_v:.1f}%），雖有助通膨回落與聯準會轉鴿，但市場重心正轉向擔憂景氣放緩（美債 10Y 報 {y10:.2f}%）。")
+        else:
+            macro_paras.append(f"美國總經維持溫和擴張（{growth_bits}；{infl_bits}），美債 10Y 報 {y10:.2f}%，整體偏向軟著陸格局。")
+
+    cyc = tw_m.get("cycle")
+    exp_v, semi_v = tw_m.get("export", {}).get("yoy"), tw_m.get("semi_imp", {}).get("yoy")
+    if cyc:
+        tw_bits = "、".join(x for x in [
+            f"海關出口年增 {_fmt_num(exp_v, '+.1f', '%')}" if exp_v is not None else "",
+            f"半導體設備進口 {_fmt_num(semi_v, '+.1f', '%')}" if semi_v is not None else "",
+        ] if x)
+        if cyc["signal"] == "紅" and cyc.get("ratio_down", 0) >= 3:
+            macro_paras.append(
+                f"台灣呈現典型的「實體火熱、領先鈍化」：AI 供應鏈帶動{tw_bits or '出口暢旺'}，景氣已連亮 {cyc['streak']} 顆紅燈（{cyc['score']} 分）；但衡量成長斜率的『領先÷落後』卻連 {cyc['ratio_down']} 個月下滑，顯示景氣進入高原中後段——這正是為何基本面亮眼，股市卻更容易出現高檔利多鈍化與洗盤。"
+            )
+        elif cyc["signal"] == "藍":
+            macro_paras.append(f"台灣景氣亮藍燈（{cyc['score']} 分），實體雖處谷底，但歷史經驗往往是中長線分批布局的甜蜜區。")
+        else:
+            pmi_v = tw_m.get("pmi", {}).get("pmi")
+            macro_paras.append(f"台灣景氣維持{cyc['signal']}燈（{cyc['score']} 分），{tw_bits or '出口持穩'}、製造業 PMI {_fmt_num(pmi_v, '.1f')}，基本面支撐穩健。")
+
+    # 今日美國專題補充白話解讀
+    tk = data["theme_key"]
+    if tk == "inflation":
+        macro_paras.append(f"📌 今日美國專題解讀：上游 PPI（{_fmt_num(ppi_v, '.2f', '%')}）已明顯高於終端 CPI，若未來幾個月成本轉嫁到消費者身上，將成壓抑股市估值的最大風險；所幸時薪年增（{_fmt_num(bls.get('wage', {}).get('yoy'), '.2f', '%')}）尚在可控區間。")
+    elif tk == "labor":
+        macro_paras.append(f"📌 今日美國專題解讀：非農 {_fmt_num(nf_v, '+.0f', 'K')} 搭配 JOLTS 職缺 {_fmt_num(bls.get('jolts_m', {}).get('val'), '.2f', ' 百萬人')}，顯示美國企業並未大規模裁員、就業底氣足，但同時也代表聯準會不必急著救市降息。")
+    elif tk == "yields":
+        macro_paras.append(f"📌 今日美國專題解讀：從 1M→30Y 殖利率曲線來看，整條曲線半年來明顯上移，10Y-2Y 利差 {_fmt_num(tr.get('spread_10_2'), '+.2f', '%')} 雖無倒掛，但長端利率偏高對高本益比成長股仍是逆風。")
+    elif tk == "growth":
+        macro_paras.append(f"📌 今日美國專題解讀：佔美國 GDP 七成的個人消費仍維持 {_fmt_num(bea.get('consumption', {}).get('val'), '+.1f', '%')} 擴張，但個人儲蓄率降至 {_fmt_num(bea.get('saving_rate', {}).get('val'), '.1f', '%')} 偏低水位，後續須留意高利率是否侵蝕消費續航力。")
+    else:
+        rut_s = f"羅素 2000（{_fmt_pct(rut['pct_1d'])}）" if rut else "中小型股"
+        macro_paras.append(f"📌 今日美國專題解讀：美國國債規模達 ${_fmt_num(fis.get('debt_t'), '.2f', ' 兆')}、平均利率 {_fmt_num(fis.get('avg_rate'), '.2f', '%')}，龐大發債需求會讓長債殖利率易漲難跌；同時觀察 {rut_s} 能否跟上大型股，藉此判斷美股是全面轉強還是僅靠權值撐盤。")
+
+    # 3. 戰爭地緣風險與操作策略
+    geo_paras: list[str] = []
+    war_regs = list(dict.fromkeys(w["tag"] for w in data["news"]["war"]))[:3]
+    vix_p = vix["price"] if vix else None
+    gold_1d, oil_p = (gold["pct_1d"] if gold else None), (oil["price"] if oil else None)
+    geo_tone = []
+    if vix_p is not None:
+        geo_tone.append(f"恐慌指數 VIX 報 {vix_p:.1f}（{'仍處 20 以上警戒區，市場神經緊繃' if vix_p >= 20 else '落在 20 以下相對平穩'}）")
+    if gold_1d is not None and abs(gold_1d) >= 1.2:
+        geo_tone.append(f"黃金單日 {_fmt_pct(gold_1d)}（{'避險資金積極進場' if gold_1d > 0 else '避險買盤短線降溫'}）")
+    if oil_p is not None:
+        geo_tone.append(f"WTI 原油 {oil_p:.1f} 美元（{'若因中東戰事衝破 90 美元將引爆二次通膨憂慮' if oil_p >= 80 else '暫未引爆能源通膨危機'}）")
+    reg_str = f"國際地緣焦點集中在「{'、'.join(war_regs)}」。" if war_regs else "近期國際戰事暫無重大突發升級。"
+    geo_paras.append(reg_str + (f"避險指標顯示：{'；'.join(geo_tone)}。" if geo_tone else ""))
+
+    if s["risk"] >= 5:
+        m20_s = f"{twii['ma20']:,.0f} 點" if (twii and twii.get("ma20")) else "月線"
+        geo_paras.append(
+            f"🎯 操作定調（{s['level']}）：現階段建議降低槓桿、多留現金，反彈接近月線（{m20_s}）壓力區不追高；真正轉樂觀需同時看到「台股帶量站回月線 ＋ VIX 跌破 20 ＋ 美債 10Y 回落」，在此之前以分批低接績優權值股、嚴設停損為主。"
+        )
+    elif s["risk"] >= 3:
+        geo_paras.append(f"🎯 操作定調（{s['level']}）：多空訊號拉鋸，建議維持 5～6 成中性水位、選股不追高，緊盯季線支撐與外資期貨空單是否回補。")
+    else:
+        geo_paras.append(f"🎯 操作定調（{s['level']}）：均線與風險結構配合良好，可順勢偏多持有並以月線作為移動停利參考。")
+
+    def fmt_block(paras: list[str]) -> str:
+        return "\n".join(p if p.startswith(("📌", "🎯")) else f"▸ {p}" for p in paras if p)
+
+    return "\n".join([
+        f"🎙️【今日盤勢與經濟局勢解說｜{session_tag}】{data['date_str']}",
+        "",
+        "📊 股票盤面解讀",
+        fmt_block(stock_paras),
+        "",
+        "🧭 經濟局勢解說",
+        fmt_block(macro_paras),
+        "",
+        "🌍 地緣風險與操作建議",
+        fmt_block(geo_paras),
+    ])
+
+
+# ===========================================================================
+# 3. 高畫質視覺圖表生成器（3 張圖表）
+# ===========================================================================
 def _setup_matplotlib_cjk() -> Any:
     import matplotlib
     matplotlib.use("Agg")
@@ -681,7 +872,7 @@ def generate_us_daily_focus_chart(plt: Any, data: dict[str, Any], out_path: Path
             for i in range(max(0, len(ser) - 3), len(ser)):
                 ax.text(i, vs[i] + max(vs) * 0.04, f"{vs[i]:+.0f}K", ha="center", color=TXT, fontsize=8.5, fontweight="bold")
             ax.legend(facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left")
-        ax.set_title(f"美國非農就業月增人數（最新 {bls.get('nonfarm_k', {}).get('diff', 0):+.0f} 千人）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+        ax.set_title(f"美國非農就業月增人數（最新 {_fmt_num(bls.get('nonfarm_k', {}).get('diff'), '+.0f')} 千人）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
 
         ax = axes[0, 1]
         if ser := bh.get("unemp"):
@@ -714,7 +905,7 @@ def generate_us_daily_focus_chart(plt: Any, data: dict[str, Any], out_path: Path
 
         draw_kpi_grid(axes[1, 1], "就業市場核心判讀卡", [
             ("美國失業率", f"{bls.get('unemp', {}).get('val', '—')}%", f"資料月 {bls.get('unemp', {}).get('ym', '')}", GREEN if (bls.get("unemp", {}).get("val") or 5) < 4.5 else RED),
-            ("非農月增就業", f"{bls.get('nonfarm_k', {}).get('diff', 0):+.0f} 千人", "100K 以上屬穩健擴張", BLUE),
+            ("非農月增就業", f"{_fmt_num(bls.get('nonfarm_k', {}).get('diff'), '+.0f')} 千人", "100K 以上屬穩健擴張", BLUE),
             ("JOLTS 職缺數", f"{bls.get('jolts_m', {}).get('val', '—')} 百萬", "反映企業真實招工熱度", GOLD),
             ("平均時薪年增", f"{bls.get('wage', {}).get('yoy', '—')}%", f"勞參率 {bls.get('lfpr', {}).get('val', '—')}%", PURPLE),
         ])
@@ -754,8 +945,8 @@ def generate_us_daily_focus_chart(plt: Any, data: dict[str, Any], out_path: Path
         ax = axes[1, 0]
         if th:
             xt = range(len(th))
-            ax.plot(xt, [h["y10"] for h in th], color=RED, linewidth=2.3, label=f"10Y ({tr.get('y10', 0):.2f}%)")
-            ax.plot(xt, [h["y2"] for h in th], color=BLUE, linewidth=1.9, linestyle="--", label=f"2Y ({tr.get('y2', 0):.2f}%)")
+            ax.plot(xt, [h["y10"] for h in th], color=RED, linewidth=2.3, label=f"10Y ({_fmt_num(tr.get('y10'), '.2f', '%')})")
+            ax.plot(xt, [h["y2"] for h in th], color=BLUE, linewidth=1.9, linestyle="--", label=f"2Y ({_fmt_num(tr.get('y2'), '.2f', '%')})")
             if effr := usm.get("rates", {}).get("effr"):
                 ax.axhline(effr, color=GREEN, linestyle=":", linewidth=1.3, label=f"Fed EFFR ({effr:.2f}%)")
             ticks = list(range(0, len(th), max(1, len(th) // 5)))
@@ -765,10 +956,10 @@ def generate_us_daily_focus_chart(plt: Any, data: dict[str, Any], out_path: Path
         ax.set_title("美債 10Y / 2Y vs Fed 政策利率走勢", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
 
         draw_kpi_grid(axes[1, 1], "利率與流動性判讀卡", [
-            ("10 年期美債殖利率", f"{tr.get('y10', '—')}%", f"日變動 {tr.get('y10_bps', 0):+.1f} bps", RED),
-            ("2Y / 30Y 殖利率", f"{tr.get('y2', '—')}% / {tr.get('y30', '—')}%", "2Y 反映 Fed 降息預期", BLUE),
-            ("10Y-2Y / 10Y-3M", f"{tr.get('spread_10_2', 0):+.2f}% / {tr.get('spread_10_3m', 0):+.2f}%", "正利差＝未倒掛", GOLD),
-            ("Fed EFFR / SOFR", f"{usm.get('rates', {}).get('effr', '—')}% / {usm.get('rates', {}).get('sofr', '—')}%", "銀行間真實資金成本", GREEN),
+            ("10 年期美債殖利率", f"{_fmt_num(tr.get('y10'), '.2f', '%')}", f"日變動 {_fmt_num(tr.get('y10_bps'), '+.1f', ' bps')}", RED),
+            ("2Y / 30Y 殖利率", f"{_fmt_num(tr.get('y2'), '.2f', '%')} / {_fmt_num(tr.get('y30'), '.2f', '%')}", "2Y 反映 Fed 降息預期", BLUE),
+            ("10Y-2Y / 10Y-3M", f"{_fmt_num(tr.get('spread_10_2'), '+.2f', '%')} / {_fmt_num(tr.get('spread_10_3m'), '+.2f', '%')}", "正利差＝未倒掛", GOLD),
+            ("Fed EFFR / SOFR", f"{_fmt_num(usm.get('rates', {}).get('effr'), '.2f', '%')} / {_fmt_num(usm.get('rates', {}).get('sofr'), '.2f', '%')}", "銀行間真實資金成本", GREEN),
         ])
 
     elif tk == "growth":
@@ -782,7 +973,7 @@ def generate_us_daily_focus_chart(plt: Any, data: dict[str, Any], out_path: Path
             ax.set_xticklabels([ser[i][0] for i in range(0, len(ser), 2)], rotation=25)
             for i in range(max(0, len(ser) - 4), len(ser)):
                 ax.text(i, vs[i] + max(vs) * 0.035, f"{vs[i]:+.1f}%", ha="center", color=TXT, fontsize=8.5, fontweight="bold")
-        ax.set_title(f"美國實質 GDP 季增年率（最新 {bea.get('gdp', {}).get('val', '—'):+}%｜{bea.get('gdp', {}).get('period', '')}）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+        ax.set_title(f"美國實質 GDP 季增年率（最新 {_fmt_num(bea.get('gdp', {}).get('val'), '+.1f', '%')}｜{bea.get('gdp', {}).get('period', '')}）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
 
         ax = axes[0, 1]
         if ser := beah.get("consumption"):
@@ -795,7 +986,7 @@ def generate_us_daily_focus_chart(plt: Any, data: dict[str, Any], out_path: Path
             for i in range(max(0, len(ser) - 4), len(ser)):
                 ax.text(i, vs[i] + max(vs) * 0.035, f"{vs[i]:+.1f}%", ha="center", color=TXT, fontsize=8.5, fontweight="bold")
             ax.legend(facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left")
-        ax.set_title(f"GDP 七成引擎：美國個人消費季增年率（最新 {bea.get('consumption', {}).get('val', '—'):+}%）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+        ax.set_title(f"GDP 七成引擎：美國個人消費季增年率（最新 {_fmt_num(bea.get('consumption', {}).get('val'), '+.1f', '%')}）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
 
         ax = axes[1, 0]
         if ser := beah.get("saving_rate"):
@@ -806,13 +997,13 @@ def generate_us_daily_focus_chart(plt: Any, data: dict[str, Any], out_path: Path
             ax.set_xticks(list(xs)[::3])
             ax.set_xticklabels([ser[i][0] for i in range(0, len(ser), 3)])
             ax.legend(facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper right")
-        ax.set_title(f"消費者底氣：美國個人儲蓄率 18 月走勢（最新 {bea.get('saving_rate', {}).get('val', '—')}%）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+        ax.set_title(f"消費者底氣：美國個人儲蓄率 18 月走勢（最新 {_fmt_num(bea.get('saving_rate', {}).get('val'), '.1f', '%')}）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
 
         draw_kpi_grid(axes[1, 1], "美國成長與消費判讀卡", [
-            ("實質 GDP 季增年率", f"{bea.get('gdp', {}).get('val', '—'):+}%", f"季度 {bea.get('gdp', {}).get('period', '')}", GREEN),
-            ("個人消費季增年率", f"{bea.get('consumption', {}).get('val', '—'):+}%", "消費強勁＝軟著陸支撐", BLUE),
-            ("美國個人儲蓄率", f"{bea.get('saving_rate', {}).get('val', '—')}%", "偏低代表靠信用支撐消費", GOLD),
-            ("核心 PCE / 失業率", f"{bea.get('core_pce', {}).get('yoy', '—')}% / {bls.get('unemp', {}).get('val', '—')}%", "成長與通膨的拔河", RED),
+            ("實質 GDP 季增年率", _fmt_num(bea.get("gdp", {}).get("val"), "+.1f", "%"), f"季度 {bea.get('gdp', {}).get('period', '')}", GREEN),
+            ("個人消費季增年率", _fmt_num(bea.get("consumption", {}).get("val"), "+.1f", "%"), "消費強勁＝軟著陸支撐", BLUE),
+            ("美國個人儲蓄率", _fmt_num(bea.get("saving_rate", {}).get("val"), ".1f", "%"), "偏低代表靠信用支撐消費", GOLD),
+            ("核心 PCE / 失業率", f"{_fmt_num(bea.get('core_pce', {}).get('yoy'), '.2f', '%')} / {_fmt_num(bls.get('unemp', {}).get('val'), '.1f', '%')}", "成長與通膨的拔河", RED),
         ])
 
     else:
@@ -982,7 +1173,7 @@ def generate_charts(data: dict[str, Any], out_dir: Path) -> list[Path]:
     plt.close(fig)
     created.append(p1)
 
-    # 圖 2：macro_radar.png（台灣經濟數據照舊＋台美核心總覽）
+    # 圖 2：macro_radar.png
     fig, axes = plt.subplots(2, 2, figsize=(13, 8.2), dpi=130, facecolor=BG)
     fig.suptitle(f"台灣經濟（照舊全套）與台美核心總覽｜{data['generated_at']} (台灣時間)", color=TXT, fontsize=16, fontweight="bold", y=0.97)
     _style_axes(axes)
@@ -1037,7 +1228,7 @@ def generate_charts(data: dict[str, Any], out_dir: Path) -> list[Path]:
         ax.set_xticks(ticks)
         ax.set_xticklabels([thist[i]["date"] for i in ticks])
         ax.legend(facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left")
-        ax.set_title(f"美國公債殖利率走勢｜10Y-2Y 利差 {data['us_macro']['treasury'].get('spread_10_2', 0):+.2f}%", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+        ax.set_title(f"美國公債殖利率走勢｜10Y-2Y 利差 {_fmt_num(data['us_macro']['treasury'].get('spread_10_2'), '+.2f', '%')}", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
 
     ax = axes[1, 1]
     ax.grid(False)
@@ -1051,8 +1242,8 @@ def generate_charts(data: dict[str, Any], out_dir: Path) -> list[Path]:
     bls, bea, twm = data["us_macro"].get("bls", {}), data["us_macro"].get("bea", {}), data["tw_macro"]
     effr = data["us_macro"].get("rates", {}).get("effr")
     cards = [
-        ("美國 CPI / 核心PCE", f"{bls.get('cpi', {}).get('yoy', '—')}% / {bea.get('core_pce', {}).get('yoy', '—')}%", f"PPI {bls.get('ppi', {}).get('yoy', '—')}%｜Fed {effr:.2f}%" if effr else "", RED),
-        ("美國 GDP / 就業", f"GDP {bea['gdp']['val']:+}%" if "gdp" in bea else "—", f"失業 {bls.get('unemp', {}).get('val', '—')}%｜非農 {bls.get('nonfarm_k', {}).get('diff', 0):+.0f}K", BLUE),
+        ("美國 CPI / 核心PCE", f"{_fmt_num(bls.get('cpi', {}).get('yoy'), '.2f', '%')} / {_fmt_num(bea.get('core_pce', {}).get('yoy'), '.2f', '%')}", f"PPI {_fmt_num(bls.get('ppi', {}).get('yoy'), '.2f', '%')}｜Fed {effr:.2f}%" if effr else "", RED),
+        ("美國 GDP / 就業", f"GDP {_fmt_num(bea.get('gdp', {}).get('val'), '+.1f', '%')}" if "gdp" in bea else "—", f"失業 {_fmt_num(bls.get('unemp', {}).get('val'), '.1f', '%')}｜非農 {_fmt_num(bls.get('nonfarm_k', {}).get('diff'), '+.0f', 'K')}", BLUE),
         ("台灣海關出口 YoY", f"{twm['export']['yoy']:+.1f}%" if "export" in twm else "—", f"資料月 {twm.get('export', {}).get('ym', '')}", RED),
         ("半導體設備進口 YoY", f"{twm['semi_imp']['yoy']:+.1f}%" if "semi_imp" in twm else "—", "科技資本支出領先指標", GOLD),
         ("台灣工業生產 / 外銷動向", f"{twm['ipi']['yoy']:+.1f}%" if "ipi" in twm else "—", f"外銷訂單動向指數 {twm.get('export_order', '—')}", GREEN),
@@ -1116,7 +1307,7 @@ def build_flex_carousel(data: dict[str, Any]) -> dict[str, Any]:
                 kpi_box("費城半導體", f"{sox['price']:,.0f}" if sox else "—", _fmt_pct(sox["pct_1d"]) if sox else "—", "#dc2626" if (sox and (sox["pct_1d"] or 0) >= 0) else "#16a34a"),
             ]},
             {"type": "box", "layout": "horizontal", "spacing": "sm", "contents": [
-                kpi_box("美債 10Y", f"{y10:.2f}%" if y10 is not None else "—", f"利差 {data['us_macro'].get('treasury', {}).get('spread_10_2', 0):+.2f}%", "#0f172a"),
+                kpi_box("美債 10Y", f"{y10:.2f}%" if y10 is not None else "—", f"利差 {_fmt_num(data['us_macro'].get('treasury', {}).get('spread_10_2'), '+.2f', '%')}", "#0f172a"),
                 kpi_box("恐慌 VIX", f"{vix['price']:.1f}" if vix else "—", _fmt_pct(vix["pct_1d"]) if vix else "—", "#dc2626" if (vix and (vix["price"] or 0) >= 20) else "#16a34a"),
             ]},
             {"type": "separator", "margin": "md"},
@@ -1231,14 +1422,15 @@ def main() -> None:
         return
 
     generate_charts(data, Path(args.charts_dir))
-    msgs = [build_flex_carousel(data)]
+    commentary_msg = {"type": "text", "text": build_narrative_commentary(data)}
+    msgs: list[dict[str, Any]] = [build_flex_carousel(data), commentary_msg]
     if args.image_base_url:
         base, ts = args.image_base_url.rstrip("/"), data["ts"]
         msgs = [{"type": "image", "originalContentUrl": f"{base}/{fn}?v={ts}", "previewImageUrl": f"{base}/{fn}?v={ts}"} for fn in chart_files] + msgs
 
     if args.generate_only:
         Path(args.payload_file).write_text(json.dumps(msgs, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[OK] 已生成 3 張高畫質圖表（含專題 {data['theme_key']}）至 {args.charts_dir}")
+        print(f"[OK] 已生成 3 張圖表 ＋ 互動卡片 ＋ 白話盤勢解說（專題：{data['theme_key']}）")
         return
     if not push_line_messages(msgs):
         raise SystemExit(1)
