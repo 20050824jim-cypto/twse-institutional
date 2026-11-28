@@ -2,16 +2,17 @@ name: Daily Market & Macro Report (LINE)
 
 on:
   schedule:
-    # 台灣時間 (UTC+8) 每天早上 09:30（UTC 01:30）-> 完整 3 張圖表（含每天輪替美國專題）＋互動卡片
+    # 台灣時間 (UTC+8) 每天早上 09:30（UTC 01:30）-> 完整 3 圖＋4 頁卡片（含近7日經濟數據）＋白話解說
     - cron: '30 1 * * *'
-    # 台灣時間 (UTC+8) 週一～週五 下午 16:30（UTC 08:30）-> 台股盤後外資籌碼與收盤更新
+    # 台灣時間 (UTC+8) 週一～週五 下午 16:30（UTC 08:30）-> 台股盤後法人籌碼與收盤更新
     - cron: '30 8 * * 1-5'
-    # 台灣時間 (UTC+8) 週一～週五 00:00 / 04:00 -> 突發戰事與美股極端波動巡邏（平常靜音）
-    - cron: '0 16,20 * * 1-5'
+    # 全天候 24 小時（含週末）每 30 分鐘巡邏：突發戰事、央行／關稅／重大急變與行情劇烈波動（沒大事靜音且零 commit）
+    - cron: '0 * * * *'
+    - cron: '30 0,2-7,9-23 * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: '報告模式 (all=完整3圖+卡片, alert=突發檢查)'
+        description: '報告模式 (all=完整3圖+4卡+白話解說, alert=突發戰事與即時大事檢查)'
         required: true
         default: 'all'
         type: choice
@@ -34,6 +35,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: daily-report-bot
+  cancel-in-progress: false
+
 jobs:
   send-report:
     runs-on: ubuntu-latest
@@ -43,7 +48,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -56,14 +61,40 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "report_mode=${{ github.event.inputs.mode }}" >> $GITHUB_OUTPUT
             echo "theme=${{ github.event.inputs.theme }}" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event.schedule }}" = "0 16,20 * * 1-5" ]; then
-            echo "report_mode=alert" >> $GITHUB_OUTPUT
+          elif [ "${{ github.event.schedule }}" = "30 1 * * *" ] || [ "${{ github.event.schedule }}" = "30 8 * * 1-5" ]; then
+            echo "report_mode=all" >> $GITHUB_OUTPUT
             echo "theme=auto" >> $GITHUB_OUTPUT
           else
-            echo "report_mode=all" >> $GITHUB_OUTPUT
+            echo "report_mode=alert" >> $GITHUB_OUTPUT
             echo "theme=auto" >> $GITHUB_OUTPUT
           fi
 
+      # ===== 24/7 突發戰事與即時大事快速巡邏（免裝繪圖套件，約 5 秒完成）=====
+      - name: Run 24/7 instant breaking alert patrol
+        if: steps.mode.outputs.report_mode == 'alert'
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+        run: |
+          python3 daily-report/bot.py \
+            --mode alert \
+            --state-file daily-report/alert_state.json
+
+      - name: Save alert deduplication state (only when an alert actually fired)
+        if: steps.mode.outputs.report_mode == 'alert'
+        run: |
+          if [ -f daily-report/alert_state.json ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add daily-report/alert_state.json
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: record sent breaking alert state [skip ci]"
+              git pull --rebase --autostash origin main || true
+              git push origin main
+            fi
+          fi
+
+      # ===== 例行完整報告（3 圖＋4 頁卡片含近7日經濟數據＋白話盤勢解說）=====
       - name: Install chart engine and CJK fonts
         if: steps.mode.outputs.report_mode != 'alert'
         run: |
@@ -72,9 +103,10 @@ jobs:
           pip install -q matplotlib
 
       - name: Fetch data and render 3 high-res charts
+        if: steps.mode.outputs.report_mode != 'alert'
         run: |
           python3 daily-report/bot.py \
-            --mode "${{ steps.mode.outputs.report_mode }}" \
+            --mode all \
             --theme "${{ steps.mode.outputs.theme }}" \
             --generate-only \
             --charts-dir daily-report/charts \
@@ -96,7 +128,8 @@ jobs:
           SHA=$(git rev-parse HEAD)
           echo "base_url=https://raw.githubusercontent.com/${{ github.repository }}/${SHA}/daily-report/charts" >> $GITHUB_OUTPUT
 
-      - name: Push 3 charts & interactive cards to LINE
+      - name: Push 3 charts, 4 cards & commentary to LINE
+        if: steps.mode.outputs.report_mode != 'alert'
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
