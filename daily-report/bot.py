@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """
-視覺化圖表＋每日輪替美國專題＋近 7 日經濟日曆＋白話盤勢解說＋24H 突發即時快訊 v6（單檔版）
-每次例行推播（共 5 個 LINE 物件，只扣 1 則免費額度）：
-  1. market_trend.png   ：台美大盤走勢＋月季線＋VIX油金戰爭避險＋台股法人籌碼
-  2. macro_radar.png    ：台灣經濟數據照舊（景氣五色燈號、PMI/領先÷落後）＋美債2Y/10Y＋台美核心KPI
-  3. us_daily_focus.png ：每日輪替「美國深度經濟專題圖」（週一通膨 / 週二就業 / 週三美債曲線 / 週四GDP消費 / 週五國債廣度）
-  4. LINE Flex 4張互動卡片：今日情勢總評 ＋ 6 則多元財經 ＋ 5 則戰爭與地緣政治 ＋ 📅 近 7 日台美重要經濟數據公布日曆
-  5. 🎙️ 今日盤勢與經濟局勢白話解說：盤面技術與籌碼、台美經濟、近一週數據前瞻、戰爭風險與操作策略
+視覺化圖表＋每日三時段無重複專報（09:30早報／16:30盤後／22:30晚報）＋大人物社群雷達＋24H 突發快訊 v7（單檔版）
+每日三報自動透過 report_state.json（36 小時指紋）去重，完全不重複洗版：
+  - ☀️ 09:30 早報 (--edition morning)：總經文字速讀 → 3 張高畫質圖表（含近 7 日台美經濟數據圖＋每日輪替美國專題）→ 4 張互動卡（5 物件＝1 則額度）
+  - 🌇 16:30 盤後 (--edition afternoon)：台灣盤後最新法人資金＆匯率 → 1 張台灣資金圖 → 3 張「午間新增」大人物／財經／戰事卡（3 物件＝1 則額度）
+  - 🌙 22:30 晚報 (--edition evening)：歐美已公布經濟數據開獎＆倒數＋美盤資金脈動 → 1 張美盤脈動圖 → 3 張「晚間新增」動態卡（3 物件＝1 則額度）
 每 30 分鐘全天候（24/7）突發巡邏（--mode alert）：
-  - 偵測即時戰爭爆發、重大央行／關稅／金融災變新聞與即時行情劇烈異動，內建 alert_state.json 防重複洗版；平常完全靜音。
+  - 偵測即時戰爭爆發、川普重磅發文、央行／關稅／金融災變與行情劇烈異動，內建 alert_state.json 防重複；平常完全靜音。
 """
 from __future__ import annotations
 
@@ -93,8 +91,8 @@ ECON_TITLE_RULES: list[tuple[str, str]] = [
     ("pce price index mom", "PCE 物價月增"),
     ("core inflation rate yoy", "核心 CPI 年增"),
     ("core inflation rate mom", "核心 CPI 月增"),
-    ("inflation rate yoy", "CPI 消費者物價年增"),
-    ("inflation rate mom", "CPI 消費者物價月增"),
+    ("inflation rate yoy", "CPI 物價年增"),
+    ("inflation rate mom", "CPI 物價月增"),
     ("producer prices index yoy", "PPI 生產者物價年增"),
     ("ppi yoy", "PPI 生產者物價年增"),
     ("ppi mom", "PPI 生產者物價月增"),
@@ -103,7 +101,12 @@ ECON_TITLE_RULES: list[tuple[str, str]] = [
     ("ism services pmi", "ISM 服務業 PMI"),
     ("s&p global manufacturing pmi", "S&P 製造業 PMI"),
     ("s&p global services pmi", "S&P 服務業 PMI"),
-    ("nbs manufacturing pmi", "中國官方製造業 PMI"),
+    ("nbs manufacturing pmi", "官方製造業 PMI"),
+    ("nbs non manufacturing pmi", "官方非製造業 PMI"),
+    ("ratingdog manufacturing pmi", "財新製造業 PMI"),
+    ("caixin manufacturing pmi", "財新製造業 PMI"),
+    ("ratingdog services pmi", "財新服務業 PMI"),
+    ("caixin services pmi", "財新服務業 PMI"),
     ("chicago pmi", "芝加哥 PMI"),
     ("michigan consumer sentiment", "密西根消費者信心"),
     ("cb consumer confidence", "諮商會消費者信心"),
@@ -376,7 +379,7 @@ def fetch_taiwan_macro() -> dict[str, Any]:
     return result
 
 
-def fetch_us_macro() -> dict[str, Any]:
+def fetch_us_macro(rates_only: bool = False) -> dict[str, Any]:
     result: dict[str, Any] = {"ok": False, "treasury_hist": [], "yield_curves": {}, "treasury": {}, "rates": {}, "bls": {}, "bls_hist": {}, "bea": {}, "bea_hist": {}, "fiscal": {}}
     yr_now = datetime.now(tz=TZ_TW).year
     tenors = [("1 Mo", "1M"), ("3 Mo", "3M"), ("6 Mo", "6M"), ("1 Yr", "1Y"), ("2 Yr", "2Y"), ("5 Yr", "5Y"), ("10 Yr", "10Y"), ("30 Yr", "30Y")]
@@ -416,6 +419,9 @@ def fetch_us_macro() -> dict[str, Any]:
                 result["ok"] = True
         except Exception:
             pass
+
+    if rates_only:
+        return result
 
     try:
         sids = ["CUSR0000SA0", "CUSR0000SA0L1E", "WPSFD4", "CES0500000003", "LNS14000000", "LNS11300000", "CES0000000001", "JTS000000000000000JOL"]
@@ -549,9 +555,20 @@ def fetch_diversified_news(alert_only: bool = False) -> dict[str, Any]:
         if alert_only else
         [("headline", "總經/央行", "#0284c7"), ("wd_macro", "總經/央行", "#0284c7"), ("us_stock", "美股/科技", "#7c3aed"), ("tw_stock", "台股焦點", "#dc2626"), ("forex", "匯率/債市", "#0d9488"), ("future", "原物料/產業", "#d97706")]
     )
-    for cat, bucket, color in cnyes_cats:
+    rss_feeds = [
+        ("https://feeds.feedburner.com/rsscna/intworld", False, "中央社", False),
+        ("https://feeds.feedburner.com/rsscna/mainland", False, "中央社", False),
+        ("https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", False, "BBC中文", False),
+        ("https://feeds.feedburner.com/rsscna/finance", True, "中央社", False),
+        ("https://news.google.com/rss/headlines/section/topic/WORLD?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", False, "國際快訊", True),
+        ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", False, "財經快訊", True),
+    ]
+
+    def _fetch_cnyes(spec: tuple[str, str, str]) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        cat, bucket, color = spec
+        loc_fin, loc_war, loc_brk = [], [], []
         try:
-            d = json.loads(_http_get(f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}?limit=12", timeout=8).decode("utf-8"))
+            d = json.loads(_http_get(f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}?limit=12", timeout=6).decode("utf-8"))
             for it in d.get("items", {}).get("data", []):
                 if it.get("magazine") or it.get("columnists"):
                     continue
@@ -561,26 +578,21 @@ def fetch_diversified_news(alert_only: bool = False) -> dict[str, Any]:
                 url = f"https://news.cnyes.com/news/id/{nid}"
                 brk = _match_breaking(title)
                 if brk and ts >= now_ts - 3 * 3600:
-                    breaking_candidates.append({"tag": brk[0], "color": brk[1], "title": title, "url": url, "ts": ts, "src": "鉅亨網"})
+                    loc_brk.append({"tag": brk[0], "color": brk[1], "title": title, "url": url, "ts": ts, "src": "鉅亨網"})
                 if not alert_only:
                     if wm := war_match(title):
-                        war_items.append({"tag": wm[0], "color": wm[1], "title": title, "url": url, "ts": ts, "score": wm[2] + 2})
+                        loc_war.append({"tag": wm[0], "color": wm[1], "title": title, "url": url, "ts": ts, "score": wm[2] + 2})
                     if cat != "headline":
-                        fin_buckets[bucket].append({"tag": bucket, "color": color, "title": title, "url": url, "ts": ts})
+                        loc_fin.append({"tag": bucket, "color": color, "title": title, "url": url, "ts": ts})
         except Exception:
             pass
+        return bucket, loc_fin, loc_war, loc_brk
 
-    rss_feeds = [
-        ("https://feeds.feedburner.com/rsscna/intworld", False, "中央社", False),
-        ("https://feeds.feedburner.com/rsscna/mainland", False, "中央社", False),
-        ("https://feeds.bbci.co.uk/zhongwen/trad/rss.xml", False, "BBC中文", False),
-        ("https://feeds.feedburner.com/rsscna/finance", True, "中央社", False),
-        ("https://news.google.com/rss/headlines/section/topic/WORLD?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", False, "國際快訊", True),
-        ("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=zh-TW&gl=TW&ceid=TW:zh-Hant", False, "財經快訊", True),
-    ]
-    for url_rss, is_fin, src_lbl, is_gnews in rss_feeds:
+    def _fetch_rss(spec: tuple[str, bool, str, bool]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        url_rss, is_fin, src_lbl, is_gnews = spec
+        loc_fin, loc_war, loc_brk = [], [], []
         try:
-            root = ET.fromstring(_http_get(url_rss, timeout=8))
+            root = ET.fromstring(_http_get(url_rss, timeout=6))
             for it in root.findall(".//item")[:30]:
                 raw_title, link = (it.findtext("title") or "").strip(), (it.findtext("link") or "").strip()
                 title = re.sub(r"\s*[-–|｜]\s*[^-–|｜]{2,20}$", "", raw_title).strip() if is_gnews else raw_title
@@ -596,14 +608,35 @@ def fetch_diversified_news(alert_only: bool = False) -> dict[str, Any]:
                     continue
                 brk = _match_breaking(title)
                 if brk and ts and ts >= now_ts - 3 * 3600:
-                    breaking_candidates.append({"tag": brk[0], "color": brk[1], "title": title, "url": link, "ts": ts, "src": src_lbl})
+                    loc_brk.append({"tag": brk[0], "color": brk[1], "title": title, "url": link, "ts": ts, "src": src_lbl})
                 if not alert_only:
                     if (wm := war_match(title)) and not is_gnews:
-                        war_items.append({"tag": wm[0], "color": wm[1], "title": title, "url": link, "ts": ts, "score": wm[2] + 4})
+                        loc_war.append({"tag": wm[0], "color": wm[1], "title": title, "url": link, "ts": ts, "score": wm[2] + 4})
                     elif is_fin:
-                        fin_buckets["總經/央行"].append({"tag": "財經政策", "color": "#0284c7", "title": title, "url": link, "ts": ts})
+                        loc_fin.append({"tag": "財經政策", "color": "#0284c7", "title": title, "url": link, "ts": ts})
         except Exception:
             pass
+        return loc_fin, loc_war, loc_brk
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        f_cn = [ex.submit(_fetch_cnyes, s) for s in cnyes_cats]
+        f_rs = [ex.submit(_fetch_rss, s) for s in rss_feeds]
+        for fut in f_cn:
+            try:
+                bucket, lf, lw, lb = fut.result(8)
+                fin_buckets[bucket].extend(lf)
+                war_items.extend(lw)
+                breaking_candidates.extend(lb)
+            except Exception:
+                pass
+        for fut in f_rs:
+            try:
+                lf, lw, lb = fut.result(8)
+                fin_buckets["總經/央行"].extend(lf)
+                war_items.extend(lw)
+                breaking_candidates.extend(lb)
+            except Exception:
+                pass
 
     # Deduplicate breaking candidates by recency + title similarity
     breaking_candidates.sort(key=lambda x: x["ts"], reverse=True)
@@ -618,16 +651,16 @@ def fetch_diversified_news(alert_only: bool = False) -> dict[str, Any]:
         return {"finance": [], "war": [], "breaking_instant": breaking_dedup}
 
     finance_picked, seen_f = [], []
-    for _ in range(3):
+    for _ in range(5):
         for bucket in ["總經/央行", "美股/科技", "台股焦點", "匯率/債市", "原物料/產業"]:
             for item in fin_buckets[bucket]:
                 if not any(_is_similar_title(item["title"], s) for s in seen_f):
                     seen_f.append(item["title"])
                     finance_picked.append(item)
                     break
-            if len(finance_picked) >= 6:
+            if len(finance_picked) >= 18:
                 break
-        if len(finance_picked) >= 6:
+        if len(finance_picked) >= 18:
             break
 
     war_items.sort(key=lambda x: (x["score"], x["ts"]), reverse=True)
@@ -637,16 +670,16 @@ def fetch_diversified_news(alert_only: bool = False) -> dict[str, Any]:
             seen_w.append(item["title"])
             seen_reg.add(item["tag"])
             war_picked.append(item)
-            if len(war_picked) >= 5:
+            if len(war_picked) >= 15:
                 break
     for item in war_items:
-        if len(war_picked) >= 5:
+        if len(war_picked) >= 15:
             break
         if not any(_is_similar_title(item["title"], s) for s in seen_w):
             seen_w.append(item["title"])
             war_picked.append(item)
 
-    return {"finance": finance_picked[:6], "war": war_picked[:5], "breaking_instant": breaking_dedup}
+    return {"finance": finance_picked[:18], "war": war_picked[:15], "breaking_instant": breaking_dedup}
 
 
 def _translate_econ_title(country: str, title: str) -> str:
@@ -849,7 +882,7 @@ def fetch_vip_statements(alert_only: bool = False) -> dict[str, Any]:
             if ts and ts >= now_ts - int(2.5 * 3600) and any(k in low for k in trump_urgent_kws):
                 zh = _translate_to_zh(_first_sentence_snippet(body, 190))
                 urgent_vip.append({"tag": "🗣️ 川普突發發文", "color": "#dc2626", "title": f"川普發文：{zh}", "url": link, "ts": ts, "src": "Truth Social"})
-            if not alert_only and (not ts or ts >= now_ts - 120 * 3600) and len(vip_buckets["川普・Truth"]) < 2:
+            if not alert_only and (not ts or ts >= now_ts - 120 * 3600) and len(vip_buckets["川普・Truth"]) < 4:
                 zh = _translate_to_zh(_first_sentence_snippet(body, 175))
                 vip_buckets["川普・Truth"].append({"tag": "川普・Truth", "color": "#dc2626", "title": zh, "url": link, "ts": ts})
     except Exception:
@@ -858,11 +891,11 @@ def fetch_vip_statements(alert_only: bool = False) -> dict[str, Any]:
     if alert_only:
         return {"items": [], "urgent": urgent_vip[:3]}
 
-    # 2. Federal Reserve Official Speeches & FOMC Press (auto-translated, freshest 1)
+    # 2. Federal Reserve Official Speeches & FOMC Press (auto-translated, freshest 2)
     try:
         fed_cands: list[dict[str, Any]] = []
         for furl in ("https://www.federalreserve.gov/feeds/press_monetary.xml", "https://www.federalreserve.gov/feeds/speeches.xml"):
-            root = ET.fromstring(_http_get(furl, timeout=8))
+            root = ET.fromstring(_http_get(furl, timeout=6))
             for it in root.findall(".//item")[:4]:
                 t, link = (it.findtext("title") or "").strip(), (it.findtext("link") or "").strip()
                 ts = 0
@@ -874,8 +907,7 @@ def fetch_vip_statements(alert_only: bool = False) -> dict[str, Any]:
                 if t and link.startswith("http") and (not ts or ts >= now_ts - 7 * 86400):
                     fed_cands.append({"title": t, "url": link, "ts": ts})
         fed_cands.sort(key=lambda x: x["ts"], reverse=True)
-        if fed_cands:
-            top = fed_cands[0]
+        for top in fed_cands[:2]:
             vip_buckets["Fed/華爾街"].append({"tag": "Fed 官方", "color": "#0284c7", "title": _translate_to_zh(top["title"]), "url": top["url"], "ts": top["ts"]})
     except Exception:
         pass
@@ -887,11 +919,14 @@ def fetch_vip_statements(alert_only: bool = False) -> dict[str, Any]:
         ("Fed/華爾街", "#7c3aed", '(鮑爾 OR 華勒 OR 達里歐 OR 巴菲特 OR 戴蒙 OR 阿克曼 OR 橋水 OR 貝森特) (降息 OR 升息 OR 通膨 OR 美債 OR 美元 OR 經濟 OR 警告) when:4d'),
         ("科技巨頭", "#0d9488", '(黃仁勳 OR 奧特曼 OR OpenAI OR 蘇姿丰) (晶片 OR AI OR 出口管制 OR 國會 OR 談話 OR 發文) when:3d'),
     ]
-    for grp, col, q in vip_queries:
+
+    def _fetch_vip_q(spec: tuple[str, str, str]) -> tuple[str, list[dict[str, Any]]]:
+        grp, col, q = spec
+        loc: list[dict[str, Any]] = []
         try:
             u = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
-            root = ET.fromstring(_http_get(u, timeout=8, verify=False))
-            for it in root.findall(".//item")[:15]:
+            root = ET.fromstring(_http_get(u, timeout=6, verify=False))
+            for it in root.findall(".//item")[:18]:
                 raw, link = (it.findtext("title") or "").strip(), (it.findtext("link") or "").strip()
                 if not link.startswith("http") or any(b in raw for b in vip_noise):
                     continue
@@ -904,29 +939,140 @@ def fetch_vip_statements(alert_only: bool = False) -> dict[str, Any]:
                         ts = int(parsedate_to_datetime(pd).timestamp())
                     except Exception:
                         pass
-                vip_buckets[grp].append({"tag": grp, "color": col, "title": title, "url": link, "ts": ts})
-                if len(vip_buckets[grp]) >= 3:
+                loc.append({"tag": grp, "color": col, "title": title, "url": link, "ts": ts})
+                if len(loc) >= 4:
                     break
         except Exception:
             pass
+        return grp, loc
 
-    # Balanced pick across all 5 VIP lanes (up to 6 items, deduplicated)
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for fut in [ex.submit(_fetch_vip_q, s) for s in vip_queries]:
+            try:
+                grp, items_q = fut.result(8)
+                vip_buckets[grp].extend(items_q)
+            except Exception:
+                pass
+
+    # Balanced pool across all 5 VIP lanes (up to 16 candidates before cross-edition dedup)
     picked, seen = [], []
-    for _ in range(2):
+    for _ in range(4):
         for grp in ("川普・Truth", "馬斯克・X", "Fed/華爾街", "川普/白宮", "科技巨頭"):
             for item in vip_buckets[grp]:
                 if not any(_is_similar_title(item["title"], s) for s in seen):
                     seen.append(item["title"])
                     picked.append(item)
                     break
-            if len(picked) >= 6:
+            if len(picked) >= 16:
                 break
-        if len(picked) >= 6:
+        if len(picked) >= 16:
             break
-    return {"items": picked[:6], "urgent": urgent_vip[:3]}
+    return {"items": picked[:16], "urgent": urgent_vip[:3]}
 
 
-def collect_all_data(mode: str = "all", theme_override: str = "auto") -> dict[str, Any]:
+def fetch_recent_released_econ(hours: int = 24) -> list[dict[str, Any]]:
+    now = datetime.now(tz=TZ_TW)
+    start_utc = (now - timedelta(hours=hours)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    end_utc = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    flag_map = {"US": ("🇺🇸 美國", "美", "#dc2626"), "TW": ("🇹🇼 台灣", "台", "#0284c7"), "EU": ("🇪🇺 歐元區", "歐", "#4f46e5")}
+    released: list[dict[str, Any]] = []
+    try:
+        url = f"https://economic-calendar.tradingview.com/events?from={start_utc}&to={end_utc}&countries=US,TW,EU"
+        req = urllib.request.Request(url, headers={**HEADERS, "Origin": "https://www.tradingview.com", "Referer": "https://www.tradingview.com/"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw_items = json.loads(resp.read().decode("utf-8")).get("result", [])
+        seen: set[tuple[str, str]] = set()
+        for it in raw_items:
+            if it.get("actual") is None:
+                continue
+            cc = it.get("country", "")
+            raw_t = (it.get("title") or "").strip()
+            low = raw_t.lower()
+            imp = -1 if it.get("importance") is None else int(it.get("importance"))
+            keep = (
+                (cc == "US" and (imp >= 1 or (imp == 0 and any(k in low for k in US_PROMOTED_MED_KEYWORDS) and not any(b in low for b in ("auction", "usda", "mba", "ethanol", "gasoline", "baker hughes")))))
+                or (cc == "TW" and any(k in low for k in (*TW_MAJOR_KEYWORDS, *TW_KEY_KEYWORDS)) and "nsa" not in low)
+                or (cc == "EU" and imp >= 1)
+            )
+            if not keep or not it.get("date"):
+                continue
+            try:
+                dt_tw = datetime.fromisoformat(it["date"].replace("Z", "+00:00")).astimezone(TZ_TW)
+            except Exception:
+                continue
+            zh_title = _translate_econ_title(cc, raw_t)
+            if (cc, zh_title) in seen:
+                continue
+            seen.add((cc, zh_title))
+            act_num, fcst_num = _to_float(it.get("actual")), _to_float(it.get("forecast"))
+            beat = "已公布"
+            if act_num is not None and fcst_num is not None:
+                diff = act_num - fcst_num
+                beat = "符合預期" if abs(diff) <= 1e-6 else ("高於預期" if diff > 0 else "低於預期")
+            clbl, scc, col = flag_map.get(cc, (cc, cc, "#475569"))
+            released.append({
+                "ts": int(dt_tw.timestamp()), "country": cc, "short_cc": scc, "country_lbl": clbl, "color": col,
+                "date_lbl": f"{dt_tw.strftime('%m/%d')} {dt_tw.strftime('%H:%M')}",
+                "title": zh_title, "beat": beat,
+                "actual": _fmt_econ_val(it.get("actual"), it.get("unit"), it.get("scale")),
+                "forecast": _fmt_econ_val(it.get("forecast"), it.get("unit"), it.get("scale")),
+                "previous": _fmt_econ_val(it.get("previous"), it.get("unit"), it.get("scale")),
+            })
+    except Exception:
+        pass
+    released.sort(key=lambda x: x["ts"], reverse=True)
+    return released[:8]
+
+
+def _load_report_state(state_path: Path | None, now_ts: int) -> dict[str, int]:
+    if not state_path or not state_path.exists():
+        return {}
+    try:
+        raw = json.loads(state_path.read_text(encoding="utf-8"))
+        return {k: int(v) for k, v in raw.get("sent_items", {}).items() if isinstance(v, (int, float)) and now_ts - v < 36 * 3600}
+    except Exception:
+        return {}
+
+
+def _filter_unseen_items(items: list[dict[str, Any]], seen_map: dict[str, int]) -> list[dict[str, Any]]:
+    if not seen_map:
+        return items
+    seen_fps = list(seen_map.keys())
+    fresh: list[dict[str, Any]] = []
+    for it in items:
+        url = it.get("url", "")
+        fp = _norm_title(it.get("title", ""))[:26]
+        if (url and url in seen_map) or (fp and fp in seen_map):
+            continue
+        if fp and any(_is_similar_title(it.get("title", ""), old) for old in seen_fps if not old.startswith("http")):
+            continue
+        fresh.append(it)
+    return fresh
+
+
+def _record_sent_items(state_path: Path | None, seen_map: dict[str, int], items: list[dict[str, Any]], now_ts: int) -> None:
+    if not state_path:
+        return
+    updated = {k: v for k, v in seen_map.items() if now_ts - v < 36 * 3600}
+    for it in items:
+        if u := it.get("url"):
+            updated[u] = now_ts
+        if fp := _norm_title(it.get("title", ""))[:26]:
+            updated[fp] = now_ts
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps({"sent_items": updated, "updated_at": now_ts}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _safe_result(fut: Any, timeout: float, default: Any) -> Any:
+    if fut is None:
+        return default
+    try:
+        return fut.result(timeout)
+    except Exception:
+        return default
+
+
+def collect_all_data(mode: str = "all", theme_override: str = "auto", edition: str = "morning") -> dict[str, Any]:
     now = datetime.now(tz=TZ_TW)
     default_key, default_title = WEEKDAY_THEMES[now.weekday()]
     theme_map = {
@@ -938,40 +1084,55 @@ def collect_all_data(mode: str = "all", theme_override: str = "auto") -> dict[st
     }
     theme_key, theme_title = (theme_override, f"深度專題｜{theme_map[theme_override]}") if theme_override in theme_map else (default_key, default_title)
 
-    # Fast path for 24/7 breaking alert patrol (~4-6 seconds, now includes Trump Truth Social instant monitor!)
+    # Fast path for 24/7 breaking alert patrol (~3-5 seconds, includes Trump Truth Social instant monitor!)
     if mode == "alert":
         with ThreadPoolExecutor(max_workers=3) as ex:
             f_mkt, f_nws, f_vip = ex.submit(fetch_all_markets), ex.submit(fetch_diversified_news, True), ex.submit(fetch_vip_statements, True)
-            markets, news, vip = f_mkt.result(15), f_nws.result(15), f_vip.result(15)
+            markets = _safe_result(f_mkt, 12, {"indices": [], "macro_assets": []})
+            news = _safe_result(f_nws, 12, {"finance": [], "war": [], "breaking_instant": []})
+            vip = _safe_result(f_vip, 12, {"items": [], "urgent": []})
         news["breaking_instant"] = (vip.get("urgent", []) + news.get("breaking_instant", []))[:6]
         return {
             "ts": int(now.timestamp()), "generated_at": now.strftime("%Y-%m-%d %H:%M"), "date_str": now.strftime("%Y/%m/%d"),
-            "mode": mode, "theme_key": theme_key, "theme_title": theme_title,
+            "mode": mode, "edition": edition, "theme_key": theme_key, "theme_title": theme_title,
             "markets": markets, "twse": {"ok": False, "institutional": {}, "margin": {}, "turnover_bn": None},
             "taifex": {"ok": False, "tx_oi": {}, "pcr": {}}, "tw_macro": {"ok": False}, "us_macro": {"ok": False},
-            "news": news, "econ_calendar": [], "vip": vip,
+            "news": news, "econ_calendar": [], "recent_released": [], "vip": vip,
         }
 
     twse_box: dict[str, Any] = {"data": {"ok": False, "institutional": {}, "margin": {}, "turnover_bn": None}}
-    t_twse = threading.Thread(target=lambda: twse_box.__setitem__("data", fetch_twse_chips()), daemon=True)
-    t_twse.start()
-    with ThreadPoolExecutor(max_workers=7) as ex:
+    need_twse = edition in ("morning", "afternoon")
+    t_twse = None
+    if need_twse:
+        t_twse = threading.Thread(target=lambda: twse_box.__setitem__("data", fetch_twse_chips()), daemon=True)
+        t_twse.start()
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
         f_mkt = ex.submit(fetch_all_markets)
-        f_tai = ex.submit(fetch_taifex)
-        f_twm = ex.submit(fetch_taiwan_macro)
-        f_usm = ex.submit(fetch_us_macro)
+        f_tai = ex.submit(fetch_taifex) if edition in ("morning", "afternoon") else None
+        f_twm = ex.submit(fetch_taiwan_macro) if edition == "morning" else None
+        f_usm = ex.submit(fetch_us_macro, edition == "evening") if edition in ("morning", "evening") else None
         f_nws = ex.submit(fetch_diversified_news, False)
-        f_cal = ex.submit(fetch_upcoming_econ_calendar, 7)
+        cal_days = 7 if edition == "morning" else (4 if now.weekday() >= 4 else 2)
+        f_cal = ex.submit(fetch_upcoming_econ_calendar, cal_days)
+        f_rel = ex.submit(fetch_recent_released_econ, 24) if edition in ("afternoon", "evening") else None
         f_vip = ex.submit(fetch_vip_statements, False)
-        markets, taifex, tw_macro, us_macro, news, econ_cal, vip = (
-            f_mkt.result(20), f_tai.result(20), f_twm.result(20), f_usm.result(20), f_nws.result(20), f_cal.result(15), f_vip.result(20)
-        )
-    t_twse.join(timeout=8)
+        markets = _safe_result(f_mkt, 20, {"indices": [], "macro_assets": []})
+        taifex = _safe_result(f_tai, 20, {"ok": False, "tx_oi": {}, "pcr": {}})
+        tw_macro = _safe_result(f_twm, 20, {"ok": False})
+        us_macro = _safe_result(f_usm, 20, {"ok": False})
+        news = _safe_result(f_nws, 20, {"finance": [], "war": [], "breaking_instant": []})
+        econ_cal = _safe_result(f_cal, 15, [])
+        recent_rel = _safe_result(f_rel, 15, [])
+        vip = _safe_result(f_vip, 20, {"items": [], "urgent": []})
+    if t_twse:
+        t_twse.join(timeout=8)
+
     return {
         "ts": int(now.timestamp()), "generated_at": now.strftime("%Y-%m-%d %H:%M"), "date_str": now.strftime("%Y/%m/%d"),
-        "mode": mode, "theme_key": theme_key, "theme_title": theme_title,
+        "mode": mode, "edition": edition, "theme_key": theme_key, "theme_title": theme_title,
         "markets": markets, "twse": twse_box["data"], "taifex": taifex, "tw_macro": tw_macro, "us_macro": us_macro,
-        "news": news, "econ_calendar": econ_cal, "vip": vip,
+        "news": news, "econ_calendar": econ_cal, "recent_released": recent_rel, "vip": vip,
     }
 
 
@@ -1154,7 +1315,7 @@ def build_narrative_commentary(data: dict[str, Any]) -> str:
         vip_line = f"🗣️ 大人物動向（{top_v['tag']}）：{short_v}"
 
     out_lines = [
-        f"🎙️【總經數據與資金情勢解讀】{data['date_str']}",
+        f"☀️【09:30 早報｜總經數據與資金情勢】{data['date_str']}",
         "",
         f"💰 情勢與資金：{'；'.join(flow_bits)}。",
         f"🧭 總經分析：{'；'.join(macro_bits)}。",
@@ -1164,6 +1325,116 @@ def build_narrative_commentary(data: dict[str, Any]) -> str:
         out_lines.append(vip_line)
     out_lines.extend(["", "👇 下方依序附 3 張數據圖表（含近 7 日經濟數據圖）與大人物／新聞卡"])
     return "\n".join(out_lines)
+
+
+def build_afternoon_commentary(data: dict[str, Any]) -> str:
+    mac = data["markets"]["macro_assets"]
+    vix, twd, dxy, oil = _find(mac, "^VIX"), _find(mac, "TWD=X"), _find(mac, "DX-Y.NYB"), _find(mac, "CL=F")
+    twse, taifex = data["twse"], data["taifex"]
+    f_spot = twse.get("institutional", {}).get("foreign")
+    t_spot = twse.get("institutional", {}).get("trust")
+    m_diff = twse.get("margin", {}).get("diff_bn")
+    f_oi = taifex.get("tx_oi", {}).get("外資及陸資", {}).get("net_oi")
+    pcr = taifex.get("pcr", {}).get("oi_ratio")
+
+    flow_bits = []
+    if f_spot is not None:
+        flow_bits.append(f"外資現貨 {'賣超 ' + str(abs(int(round(f_spot)))) if f_spot < 0 else '買超 +' + str(int(round(f_spot)))}億")
+    if t_spot is not None:
+        flow_bits.append(f"投信 {t_spot:+.0f}億")
+    if f_oi is not None:
+        flow_bits.append(f"外資期貨淨口數 {f_oi:+,d}口")
+    if pcr is not None:
+        flow_bits.append(f"選擇權 P/C 比 {pcr:.1f}%")
+    if m_diff is not None:
+        flow_bits.append(f"融資 {m_diff:+.1f}億")
+    if twd and twd.get("price"):
+        flow_bits.append(f"台幣 {twd['price']:.2f}")
+
+    # Check if Taiwan released any macro data today (within 12h)
+    tw_rel = [r for r in data.get("recent_released", []) if r["country"] == "TW" and data["ts"] - r["ts"] <= 12 * 3600]
+    if tw_rel:
+        tw_data_s = "；".join(f"{r['title']} 公布 {r['actual']}（前值 {r['previous']}）" for r in tw_rel[:3])
+    else:
+        next_tw = [e for e in data.get("econ_calendar", []) if e["country"] == "TW"][:2]
+        tw_data_s = ("今日無新增台灣官方總經公布；下個台灣數據：" + "、".join(f"{e['date_lbl']} {e['title']}" for e in next_tw)) if next_tw else "今日無新增台灣官方總經數據，資金面依最新法人與匯市變化追蹤"
+
+    # Allocation stance adjustment based on afternoon chips
+    if (f_oi is not None and f_oi <= -40000) or (f_spot is not None and f_spot <= -150):
+        act = "外資避險與匯出壓力仍在，維持防禦配置（現金／短債 4～5 成）、分批慢買不開槓桿。"
+    elif f_spot is not None and f_spot >= 100 and (f_oi is None or f_oi > -20000):
+        act = "外資資金回流改善，可依原定定期定額與核心配置節奏穩步承接。"
+    else:
+        act = "台灣資金動向偏中性整理，維持既定股債配置與分批紀律即可。"
+
+    new_cnt = len(data["vip"].get("items", [])) + len(data["news"].get("finance", [])) + len(data["news"].get("war", []))
+    fresh_note = f"（已自動過濾早報重複內容，共收錄 {new_cnt} 則午間新增動態）" if new_cnt else "（午間暫無新增重磅頭條，早報重複內容已自動隱藏）"
+    eu_bits = [x for x in [f"VIX {vix['price']:.1f}" if vix else "", f"美元 {dxy['price']:.1f}" if dxy else "", f"油 ${oil['price']:.0f}" if oil else ""] if x]
+
+    return "\n".join([
+        f"🌇【16:30 盤後報｜台灣最新資金與數據更新】{data['date_str']}",
+        "",
+        f"💰 台灣最新資金：{'、'.join(flow_bits) if flow_bits else '待交易所更新'}。",
+        f"🇹🇼 台灣數據／亞歐盤：{tw_data_s}" + (f"；亞歐避險（{'｜'.join(eu_bits)}）。" if eu_bits else "。"),
+        f"🎯 配置檢核：{act}",
+        "",
+        f"👇 下方附「台灣盤後資金圖」與午間新增動態卡{fresh_note}",
+    ])
+
+
+def build_evening_commentary(data: dict[str, Any]) -> str:
+    mac = data["markets"]["macro_assets"]
+    vix, dxy, gold, oil = _find(mac, "^VIX"), _find(mac, "DX-Y.NYB"), _find(mac, "GC=F"), _find(mac, "CL=F")
+    tr = data.get("us_macro", {}).get("treasury", {})
+    y10 = tr.get("y10")
+
+    # 1. Recently released US/EU data (last 18h)
+    us_rel = [r for r in data.get("recent_released", []) if r["country"] in ("US", "EU") and data["ts"] - r["ts"] <= 18 * 3600]
+    if us_rel:
+        rel_str = "；".join(
+            f"{r['country_lbl']}{r['title']} 實際 {r['actual']}" + (f" vs 預期 {r['forecast']}（{r['beat']}）" if r["forecast"] != "—" else f"（前值 {r['previous']}）")
+            for r in us_rel[:3]
+        )
+    else:
+        rel_str = "今晚尚未有新公布的歐美重磅經濟數據"
+
+    # 2. Upcoming countdown within next 28 hours (e.g., 23:00 tonight or tomorrow night)
+    soon = [e for e in data.get("econ_calendar", []) if e["ts"] - data["ts"] <= 30 * 3600][:3]
+    if soon:
+        soon_str = "；".join(f"{e['date_lbl']} {e['country_lbl']}{e['title']}" + (f"（預 {e['forecast']}／前 {e['previous']}）" if e["forecast"] != "—" else "") for e in soon)
+    else:
+        nxt = data.get("econ_calendar", [])[:3]
+        soon_str = ("接下來重點數據：" + "、".join(f"{e['date_lbl']} {e['country_lbl']}{e['title']}" for e in nxt)) if nxt else "近期暫無排定重大歐美數據公布"
+
+    # 3. US session funding & hedge pulse
+    pulse_bits = [x for x in [
+        f"美債10Y {y10:.2f}%" if y10 is not None else "",
+        f"美元指數 {dxy['price']:.1f}" if dxy and dxy.get("price") else "",
+        f"VIX {vix['price']:.1f}" if vix and vix.get("price") else "",
+        f"金 ${gold['price']:,.0f}" if gold and gold.get("price") else "",
+        f"油 ${oil['price']:.1f}" if oil and oil.get("price") else "",
+    ] if x]
+
+    vip_items = data.get("vip", {}).get("items", [])
+    vip_note = f"\n🗣️ 晚間新增大人物（{vip_items[0]['tag']}）：{vip_items[0]['title'][:42]}{'…' if len(vip_items[0]['title']) > 42 else ''}" if vip_items else ""
+
+    if (y10 or 0) >= 4.5 or (vix and (vix.get("price") or 0) >= 20):
+        stance = "美盤資金成本與避險情緒仍偏高，夜間維持防禦配置與現金緩衝，待數據與殖利率回落再加碼。"
+    else:
+        stance = "美盤資金與波動環境相對平穩，維持原有核心配置與分批紀律即可。"
+
+    new_cnt = len(vip_items) + len(data["news"].get("finance", [])) + len(data["news"].get("war", []))
+    fresh_note = f"（已過濾早／午報重複內容，收錄 {new_cnt} 則晚間新增快訊）" if new_cnt else "（晚間暫無新增重磅頭條，前兩報重複項目已自動濾除）"
+
+    return "\n".join([
+        f"🌙【22:30 晚報｜美盤數據開獎與資金脈動】{data['date_str']}",
+        "",
+        f"📊 今晚數據開獎：{rel_str}。",
+        f"⏰ 接力倒數預告：{soon_str}。",
+        f"💰 美盤資金脈動：{'｜'.join(pulse_bits)}。{stance}{vip_note}",
+        "",
+        f"👇 下方附「美盤資金與數據脈動圖」與晚間新增動態卡{fresh_note}",
+    ])
 
 
 # ===========================================================================
@@ -1750,6 +2021,291 @@ def generate_charts(data: dict[str, Any], out_dir: Path) -> list[Path]:
     return created
 
 
+def generate_afternoon_chart(data: dict[str, Any], out_dir: Path) -> Path:
+    plt = _setup_matplotlib_cjk()
+    from matplotlib.patches import FancyBboxPatch
+    out_dir.mkdir(parents=True, exist_ok=True)
+    BG, CARD, GRID, TXT, MUTED = "#0b1120", "#111827", "#1f2937", "#f8fafc", "#94a3b8"
+    RED, GREEN, BLUE, GOLD, PURPLE, ORANGE = "#ef4444", "#22c55e", "#38bdf8", "#facc15", "#c084fc", "#fb923c"
+    mac = data["markets"]["macro_assets"]
+    twd, vix, gold, oil = _find(mac, "TWD=X"), _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F")
+
+    fig, axes = plt.subplots(2, 2, figsize=(13, 8.2), dpi=130, facecolor=BG)
+    fig.suptitle(f"16:30 盤後專報｜台灣資金流向與亞歐盤避險更新（{data['generated_at']}）", color=TXT, fontsize=15.5, fontweight="bold", y=0.97)
+    _style_axes(axes)
+
+    # TL: Taiwan institutional spot & futures
+    ax = axes[0, 0]
+    inst = data["twse"].get("institutional", {})
+    bars_lbl, bars_val = [], []
+    for k, lbl in [("foreign", "外資現貨(億)"), ("trust", "投信現貨(億)"), ("dealer_self", "自營自行(億)"), ("total", "三大合計(億)")]:
+        if k in inst:
+            bars_lbl.append(lbl)
+            bars_val.append(inst[k])
+    if (f_oi := data["taifex"].get("tx_oi", {}).get("外資及陸資", {}).get("net_oi")) is not None:
+        bars_lbl.append("外資期貨(千口)")
+        bars_val.append(round(f_oi / 1000.0, 1))
+    if (t_oi := data["taifex"].get("tx_oi", {}).get("投信", {}).get("net_oi")) is not None:
+        bars_lbl.append("投信期貨(千口)")
+        bars_val.append(round(t_oi / 1000.0, 1))
+    if bars_val:
+        ypos = range(len(bars_lbl))
+        ax.barh(ypos, bars_val, color=[RED if v >= 0 else GREEN for v in bars_val], height=0.58, alpha=0.9)
+        ax.axvline(0, color=MUTED, linewidth=1.0)
+        ax.set_yticks(ypos)
+        ax.set_yticklabels(bars_lbl, color=TXT, fontsize=9.5)
+        ax.invert_yaxis()
+        mx = max(abs(v) for v in bars_val) or 10
+        ax.set_xlim(-mx * 1.35, mx * 1.35)
+        for y, v in zip(ypos, bars_val):
+            ax.text(v + (mx * 0.04 if v >= 0 else -mx * 0.04), y, f"{v:+.1f}", va="center", ha="left" if v >= 0 else "right", color=TXT, fontsize=9.5, fontweight="bold")
+    pcr = data["taifex"].get("pcr", {}).get("oi_ratio")
+    ax.set_title(f"台灣今日最新法人資金動向（紅買/多・綠賣/空）{f'｜P/C {pcr:.1f}%' if pcr is not None else ''}", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+
+    # TR: USD/TWD 60-day capital flow thermometer
+    ax = axes[0, 1]
+    if twd and len(twd["closes"]) >= 10:
+        n = min(65, len(twd["closes"]))
+        xs, vs, dts = range(n), twd["closes"][-n:], twd["dates"][-n:]
+        ax.plot(xs, vs, color=GOLD, linewidth=2.4, label=f"美元/台幣 ({twd['price']:.2f})")
+        ax.fill_between(xs, vs, min(vs) * 0.996, color=GOLD, alpha=0.14)
+        ax.axhline(sum(vs) / len(vs), color=MUTED, linestyle="--", linewidth=1.0, label=f"60日均價 ({sum(vs)/len(vs):.2f})")
+        lo_t, hi_t = min(vs), max(vs)
+        sp_t = max(hi_t - lo_t, 0.1)
+        ax.set_ylim(lo_t - sp_t * 0.12, hi_t + sp_t * 0.34)
+        ticks = list(range(0, n, max(1, n // 5)))
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([dts[i] for i in ticks])
+        ax.legend(facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left")
+    ax.set_title("外資匯出入溫度計：美元／台幣匯率 60 日走勢（走升＝台幣貶／資金外流）", color=TXT, fontsize=11, fontweight="bold", loc="left", pad=8)
+
+    # BL: VIX + Gold + Oil hedge pulse
+    ax = axes[1, 0]
+    if vix and len(vix["closes"]) >= 10:
+        n = min(65, len(vix["closes"]))
+        xv, vc, dts_v = range(n), vix["closes"][-n:], vix["dates"][-n:]
+        ax.plot(xv, vc, color=RED, linewidth=2.2, label=f"VIX {vix['price']:.1f}")
+        ax.axhline(20, color=ORANGE, linestyle="--", linewidth=1.1, label="警戒線 20")
+        ax.fill_between(xv, vc, 20, where=[v >= 20 for v in vc], color=RED, alpha=0.22, interpolate=True)
+        ax.set_ylim(min(vc) * 0.88, max(vc) * 1.24)
+        ticks = list(range(0, n, max(1, n // 5)))
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([dts_v[i] for i in ticks])
+        ax.set_ylabel("VIX 指數", color=RED, fontsize=9)
+        ax2 = ax.twinx()
+        ax2.tick_params(colors=GOLD, labelsize=8.5)
+        for sp in ax2.spines.values():
+            sp.set_visible(False)
+        ax2_vals = []
+        if gold and len(gold["closes"]) >= n:
+            g_rel = [(v / gold["closes"][-n] - 1) * 100 for v in gold["closes"][-n:]]
+            ax2.plot(xv, g_rel, color=GOLD, linewidth=1.6, label=f"黃金 {_fmt_pct(gold['pct_1d'])}")
+            ax2_vals.extend(g_rel)
+        if oil and len(oil["closes"]) >= n:
+            o_rel = [(v / oil["closes"][-n] - 1) * 100 for v in oil["closes"][-n:]]
+            ax2.plot(xv, o_rel, color=PURPLE, linewidth=1.4, linestyle="-.", label=f"原油 ${oil['price']:.0f}")
+            ax2_vals.extend(o_rel)
+        if ax2_vals:
+            lo, hi = min(ax2_vals), max(ax2_vals)
+            span = max(hi - lo, 5.0)
+            ax2.set_ylim(lo - span * 0.1, hi + span * 0.35)
+        h1, l1 = ax.get_legend_handles_labels()
+        h2, l2 = ax2.get_legend_handles_labels()
+        ax.legend(h1 + h2, l1 + l2, facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8, loc="upper left", ncol=2)
+    ax.set_title("亞歐盤避險與通膨風向（VIX ＋ 黃金／原油）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+
+    # BR: Afternoon KPI card
+    ax = axes[1, 1]
+    ax.grid(False)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_title("盤後資金流向與籌碼體檢卡", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+    m_bal = data["twse"].get("margin", {}).get("bal_bn")
+    m_diff = data["twse"].get("margin", {}).get("diff_bn")
+    f_spot = inst.get("foreign")
+    t_spot = inst.get("trust")
+    cards = [
+        ("外資現貨 / 投信現貨", f"{_fmt_num(f_spot, '+.0f', '億')} / {_fmt_num(t_spot, '+.0f', '億')}", "外資動向決定資金水位", RED if (f_spot or 0) >= 0 else GREEN),
+        ("外資台指期淨口數", f"{_fmt_num(f_oi, '+,d', '口')}", f"選擇權 P/C 比 {_fmt_num(pcr, '.1f', '%')}", GREEN if (f_oi or 0) <= -35000 else BLUE),
+        ("大盤融資餘額 / 增減", f"{_fmt_num(m_bal, ',.0f', '億')}", f"日變動 {_fmt_num(m_diff, '+.1f', '億')}", GOLD),
+        ("美元/台幣 匯率", f"{twd['price']:.2f}" if twd and twd.get("price") else "—", "32.3 以上偏向資金外流", ORANGE),
+    ]
+    for i, (ct, cv, cs, cc) in enumerate(cards):
+        ci, ri = i % 2, 1 - (i // 2)
+        x0, y0 = 0.02 + ci * 0.495, 0.06 + ri * 0.46
+        ax.add_patch(FancyBboxPatch((x0, y0), 0.465, 0.39, boxstyle="round,pad=0.015,rounding_size=0.03", facecolor="#1e293b", edgecolor="#334155", linewidth=1.0))
+        ax.text(x0 + 0.03, y0 + 0.29, ct, color=MUTED, fontsize=9.5, fontweight="bold")
+        ax.text(x0 + 0.03, y0 + 0.15, str(cv), color=cc, fontsize=14.5, fontweight="bold")
+        ax.text(x0 + 0.03, y0 + 0.045, cs, color=TXT, fontsize=8.8)
+
+    plt.tight_layout(rect=[0.01, 0.02, 0.99, 0.93])
+    out_path = out_dir / "afternoon_funds.png"
+    fig.savefig(out_path, facecolor=BG)
+    plt.close(fig)
+    return out_path
+
+
+def generate_evening_chart(data: dict[str, Any], out_dir: Path) -> Path:
+    plt = _setup_matplotlib_cjk()
+    from matplotlib.patches import FancyBboxPatch
+    out_dir.mkdir(parents=True, exist_ok=True)
+    BG, CARD, GRID, TXT, MUTED = "#0b1120", "#111827", "#1f2937", "#f8fafc", "#94a3b8"
+    RED, GREEN, BLUE, GOLD, PURPLE, ORANGE = "#ef4444", "#22c55e", "#38bdf8", "#facc15", "#c084fc", "#fb923c"
+    mac = data["markets"]["macro_assets"]
+    dxy, vix, gold, oil = _find(mac, "DX-Y.NYB"), _find(mac, "^VIX"), _find(mac, "GC=F"), _find(mac, "CL=F")
+    tr = data.get("us_macro", {}).get("treasury", {})
+    effr = data.get("us_macro", {}).get("rates", {}).get("effr")
+
+    fig, axes = plt.subplots(2, 2, figsize=(13, 8.2), dpi=130, facecolor=BG)
+    fig.suptitle(f"22:30 晚報｜美盤資金脈動與歐美數據開獎・倒數圖（{data['generated_at']}）", color=TXT, fontsize=15.5, fontweight="bold", y=0.97)
+    _style_axes(axes)
+
+    # TL: Recently released data (last 24h) OR US funding rate KPI card when quiet
+    ax = axes[0, 0]
+    ax.grid(False)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    rel = data.get("recent_released", [])[:6]
+    if rel:
+        ax.set_title("近 24 小時已公布經濟數據開獎（實際 vs 預期）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+        n_r = len(rel)
+        rh = min(0.145, 0.90 / max(n_r, 1))
+        gap = (0.94 - rh * n_r) / max(n_r - 1, 1) if n_r > 1 else 0.0
+        for i, r in enumerate(rel):
+            y0 = 0.96 - (i + 1) * rh - i * gap
+            yc = y0 + rh * 0.5
+            bcol = RED if r["beat"] == "高於預期" else (GREEN if r["beat"] == "低於預期" else BLUE)
+            beat_s = {"高於預期": "高於", "低於預期": "低於", "符合預期": "符合", "已公布": "公布"}.get(r["beat"], "公布")
+            ax.add_patch(FancyBboxPatch((0.01, y0), 0.98, rh * 0.88, boxstyle="round,pad=0.004,rounding_size=0.02", facecolor="#1e293b", edgecolor="#334155", linewidth=0.9))
+            ax.add_patch(FancyBboxPatch((0.025, y0 + rh * 0.15), 0.14, rh * 0.58, boxstyle="round,pad=0.003,rounding_size=0.012", facecolor=bcol, edgecolor="none"))
+            ax.text(0.095, yc - 0.004, f"{r['short_cc']}・{beat_s}", ha="center", va="center", color="#ffffff", fontsize=8.0, fontweight="bold")
+            ax.text(0.185, yc - 0.004, r["title"][:13], ha="left", va="center", color=TXT, fontsize=9.0, fontweight="bold")
+            val_s = f"實 {r['actual']} / 預 {r['forecast']}" if r["forecast"] != "—" else f"實 {r['actual']} / 前 {r['previous']}"
+            ax.text(0.975, yc - 0.004, val_s, ha="right", va="center", color=GOLD, fontsize=8.6, fontweight="bold")
+    else:
+        ax.set_title("美盤即時利率與資金環境（近 24H 無重大新數據）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+        cards = [
+            ("10Y 美債殖利率", f"{_fmt_num(tr.get('y10'), '.2f', '%')}", f"2Y {_fmt_num(tr.get('y2'), '.2f', '%')}｜利差 {_fmt_num(tr.get('spread_10_2'), '+.2f', '%')}", RED),
+            ("Fed 政策利率 EFFR", f"{_fmt_num(effr, '.2f', '%')}", "資金基準定價", BLUE),
+            ("美元指數 DXY", f"{dxy['price']:.2f}" if dxy and dxy.get("price") else "—", f"日 {_fmt_pct(dxy['pct_1d'])}" if dxy else "", GOLD),
+            ("恐慌指數 VIX", f"{vix['price']:.1f}" if vix and vix.get("price") else "—", "20 以上屬警戒區", ORANGE),
+        ]
+        for i, (ct, cv, cs, cc) in enumerate(cards):
+            ci, ri = i % 2, 1 - (i // 2)
+            x0, y0 = 0.02 + ci * 0.495, 0.06 + ri * 0.46
+            ax.add_patch(FancyBboxPatch((x0, y0), 0.465, 0.39, boxstyle="round,pad=0.015,rounding_size=0.03", facecolor="#1e293b", edgecolor="#334155", linewidth=1.0))
+            ax.text(x0 + 0.03, y0 + 0.29, ct, color=MUTED, fontsize=9.5, fontweight="bold")
+            ax.text(x0 + 0.03, y0 + 0.15, str(cv), color=cc, fontsize=15.5, fontweight="bold")
+            ax.text(x0 + 0.03, y0 + 0.045, cs, color=TXT, fontsize=8.8)
+
+    # TR: Upcoming countdown
+    ax = axes[0, 1]
+    ax.grid(False)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_title("接下來重要經濟數據倒數（台灣時間）", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+    cal = data.get("econ_calendar", [])[:6]
+    if cal:
+        n_c = len(cal)
+        ch = min(0.145, 0.90 / max(n_c, 1))
+        gap = (0.94 - ch * n_c) / max(n_c - 1, 1) if n_c > 1 else 0.0
+        for i, ev in enumerate(cal):
+            y0 = 0.96 - (i + 1) * ch - i * gap
+            yc = y0 + ch * 0.5
+            bcol = RED if (ev["country"] == "US" and ev["tier"] >= 3) else (BLUE if ev["country"] == "TW" else ORANGE)
+            ax.add_patch(FancyBboxPatch((0.01, y0), 0.98, ch * 0.88, boxstyle="round,pad=0.004,rounding_size=0.02", facecolor="#1e293b", edgecolor="#334155", linewidth=0.9))
+            ax.add_patch(FancyBboxPatch((0.025, y0 + ch * 0.15), 0.135, ch * 0.58, boxstyle="round,pad=0.003,rounding_size=0.012", facecolor=bcol, edgecolor="none"))
+            ax.text(0.092, yc - 0.004, f"{ev.get('short_cc', ev['country'])}・{ev['tier_lbl']}", ha="center", va="center", color="#ffffff", fontsize=7.8, fontweight="bold")
+            ax.text(0.175, yc - 0.004, ev["date_lbl"], ha="left", va="center", color="#cbd5e1", fontsize=8.1, fontweight="bold")
+            t_show = ev["title"][:14] + ("…" if len(ev["title"]) > 14 else "")
+            ax.text(0.425, yc - 0.004, t_show, ha="left", va="center", color=TXT, fontsize=8.6, fontweight="bold")
+            val_parts = [p for p in [f"預 {ev['forecast']}" if ev.get("forecast") and ev["forecast"] != "—" else "", f"前 {ev['previous']}" if ev.get("previous") and ev["previous"] != "—" else ""] if p]
+            val_s = " / ".join(val_parts) if val_parts else "待公布"
+            ax.text(0.975, yc - 0.004, val_s, ha="right", va="center", color=GOLD if val_parts else MUTED, fontsize=8.0, fontweight="bold")
+    else:
+        ax.text(0.5, 0.5, "近期暫無排定重大經濟數據公布", ha="center", va="center", color=MUTED, fontsize=10.5)
+
+    # BL: DXY vs VIX 60-day
+    ax = axes[1, 0]
+    if dxy and len(dxy["closes"]) >= 10:
+        n = min(65, len(dxy["closes"]))
+        xd, vd, dts = range(n), dxy["closes"][-n:], dxy["dates"][-n:]
+        ax.plot(xd, vd, color=BLUE, linewidth=2.2, label=f"美元指數 DXY ({dxy['price']:.1f})")
+        lo_d, hi_d = min(vd), max(vd)
+        sp_d = max(hi_d - lo_d, 0.5)
+        ax.set_ylim(lo_d - sp_d * 0.12, hi_d + sp_d * 0.36)
+        ax.set_ylabel("美元指數", color=BLUE, fontsize=9)
+        ticks = list(range(0, n, max(1, n // 5)))
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([dts[i] for i in ticks])
+        if vix and len(vix["closes"]) >= n:
+            ax2 = ax.twinx()
+            ax2.tick_params(colors=RED, labelsize=8.5)
+            for sp in ax2.spines.values():
+                sp.set_visible(False)
+            vv = vix["closes"][-n:]
+            ax2.plot(xd, vv, color=RED, linewidth=1.8, linestyle="--", label=f"VIX ({vix['price']:.1f})")
+            lo_v, hi_v = min(vv), max(vv)
+            sp_v = max(hi_v - lo_v, 2.0)
+            ax2.set_ylim(lo_v - sp_v * 0.12, hi_v + sp_v * 0.36)
+            ax2.set_ylabel("VIX 恐慌", color=RED, fontsize=9)
+            h1, l1 = ax.get_legend_handles_labels()
+            h2, l2 = ax2.get_legend_handles_labels()
+            ax.legend(h1 + h2, l1 + l2, facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left", ncol=2)
+        else:
+            ax.legend(facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left")
+    ax.set_title("美盤資金風向：美元指數 DXY vs 恐慌指數 VIX (60日)", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+
+    # BR: Gold vs WTI Oil 60-day
+    ax = axes[1, 1]
+    if gold and len(gold["closes"]) >= 10:
+        n = min(65, len(gold["closes"]))
+        xg, vg, dts = range(n), gold["closes"][-n:], gold["dates"][-n:]
+        ax.plot(xg, vg, color=GOLD, linewidth=2.2, label=f"黃金 ${gold['price']:,.0f}")
+        lo_g, hi_g = min(vg), max(vg)
+        sp_g = max(hi_g - lo_g, 20.0)
+        ax.set_ylim(lo_g - sp_g * 0.12, hi_g + sp_g * 0.36)
+        ax.set_ylabel("黃金 (USD)", color=GOLD, fontsize=9)
+        ticks = list(range(0, n, max(1, n // 5)))
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([dts[i] for i in ticks])
+        if oil and len(oil["closes"]) >= n:
+            ax2 = ax.twinx()
+            ax2.tick_params(colors=PURPLE, labelsize=8.5)
+            for sp in ax2.spines.values():
+                sp.set_visible(False)
+            vo = oil["closes"][-n:]
+            ax2.plot(xg, vo, color=PURPLE, linewidth=1.8, linestyle="-.", label=f"WTI原油 ${oil['price']:.1f}")
+            lo_o, hi_o = min(vo), max(vo)
+            sp_o = max(hi_o - lo_o, 2.0)
+            ax2.set_ylim(lo_o - sp_o * 0.12, hi_o + sp_o * 0.36)
+            ax2.set_ylabel("原油 (USD)", color=PURPLE, fontsize=9)
+            h1, l1 = ax.get_legend_handles_labels()
+            h2, l2 = ax2.get_legend_handles_labels()
+            ax.legend(h1 + h2, l1 + l2, facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left", ncol=2)
+        else:
+            ax.legend(facecolor=CARD, edgecolor=GRID, labelcolor=TXT, fontsize=8.5, loc="upper left")
+    ax.set_title("避險與二次通膨雷達：黃金 vs WTI 原油 (60日)", color=TXT, fontsize=11.5, fontweight="bold", loc="left", pad=8)
+
+    plt.tight_layout(rect=[0.01, 0.02, 0.99, 0.93])
+    out_path = out_dir / "evening_us_pulse.png"
+    fig.savefig(out_path, facecolor=BG)
+    plt.close(fig)
+    return out_path
+
+
 def _news_row(item: dict[str, Any]) -> dict[str, Any]:
     row: dict[str, Any] = {
         "type": "box", "layout": "vertical", "margin": "md", "paddingAll": "8px",
@@ -1768,7 +2324,6 @@ def _news_row(item: dict[str, Any]) -> dict[str, Any]:
 def build_flex_carousel(data: dict[str, Any]) -> dict[str, Any]:
     s = summarize_situation(data)
     idx, mac = data["markets"]["indices"], data["markets"]["macro_assets"]
-    twii = _find(idx, "^TWII")
     vix, dxy, twd, gold, oil = _find(mac, "^VIX"), _find(mac, "DX-Y.NYB"), _find(mac, "TWD=X"), _find(mac, "GC=F"), _find(mac, "CL=F")
     y10 = data["us_macro"].get("treasury", {}).get("y10")
     cyc = data["tw_macro"].get("cycle")
@@ -1828,6 +2383,44 @@ def build_flex_carousel(data: dict[str, Any]) -> dict[str, Any]:
 
     y10_txt = f"美債10Y {y10:.2f}%" if y10 is not None else "台美總經"
     return {"type": "flex", "altText": f"{s['level']}｜{y10_txt}｜{data['theme_title']}"[:390], "contents": {"type": "carousel", "contents": [b1, b_vip, b2, b3]}}
+
+
+def build_edition_flex(data: dict[str, Any], edition: str) -> dict[str, Any]:
+    if edition == "morning":
+        return build_flex_carousel(data)
+    is_aft = edition == "afternoon"
+    slot_lbl = "午間新增" if is_aft else "晚間新增"
+    empty_lbl = "自早報以來暫無新增頭條（已自動過濾重複項目）" if is_aft else "自午報以來暫無新增頭條（已自動過濾重複項目）"
+    vip_items = data.get("vip", {}).get("items", [])[:6]
+    fin_items = data["news"].get("finance", [])[:6]
+    war_items = data["news"].get("war", [])[:5]
+
+    b_vip = {
+        "type": "bubble", "size": "mega",
+        "header": {"type": "box", "layout": "vertical", "backgroundColor": "#312e81", "paddingAll": "14px", "contents": [
+            {"type": "text", "text": f"🗣️ {slot_lbl}・大人物社群與發言", "color": "#ffffff", "size": "sm", "weight": "bold"},
+            {"type": "text", "text": "只列本時段新出現動態・絕不重複前報", "color": "#c7d2fe", "size": "xxs", "margin": "xs"},
+        ]},
+        "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": [_news_row(v) for v in vip_items] or [{"type": "text", "text": empty_lbl, "size": "xs", "color": "#64748b", "wrap": True}]},
+    }
+    b_fin = {
+        "type": "bubble", "size": "mega",
+        "header": {"type": "box", "layout": "vertical", "backgroundColor": "#0f172a", "paddingAll": "14px", "contents": [
+            {"type": "text", "text": f"📰 {slot_lbl}・財經與總經快訊", "color": "#ffffff", "size": "sm", "weight": "bold"},
+            {"type": "text", "text": "只列本時段新出現新聞・點標題看全文", "color": "#94a3b8", "size": "xxs", "margin": "xs"},
+        ]},
+        "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": [_news_row(n) for n in fin_items] or [{"type": "text", "text": empty_lbl, "size": "xs", "color": "#64748b", "wrap": True}]},
+    }
+    b_war = {
+        "type": "bubble", "size": "mega",
+        "header": {"type": "box", "layout": "vertical", "backgroundColor": "#7f1d1d", "paddingAll": "14px", "contents": [
+            {"type": "text", "text": f"🌍 {slot_lbl}・戰爭與地緣動態", "color": "#ffffff", "size": "sm", "weight": "bold"},
+            {"type": "text", "text": "只列本時段新進展・不重複洗版", "color": "#fecaca", "size": "xxs", "margin": "xs"},
+        ]},
+        "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": [_news_row(n) for n in war_items] or [{"type": "text", "text": empty_lbl, "size": "xs", "color": "#64748b", "wrap": True}]},
+    }
+    hdr = f"🌇 16:30 盤後更新｜{data['date_str']}" if is_aft else f"🌙 22:30 晚報更新｜{data['date_str']}"
+    return {"type": "flex", "altText": hdr, "contents": {"type": "carousel", "contents": [b_vip, b_fin, b_war]}}
 
 
 def _load_alert_state(state_path: Path | None, now_ts: int) -> dict[str, Any]:
@@ -1978,9 +2571,17 @@ def push_line_messages(messages: list[dict[str, Any]]) -> bool:
         return False
 
 
+EDITION_CHARTS: dict[str, tuple[str, ...]] = {
+    "morning": ("market_trend.png", "macro_radar.png", "us_daily_focus.png"),
+    "afternoon": ("afternoon_funds.png",),
+    "evening": ("evening_us_pulse.png",),
+}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["all", "alert"], default="all")
+    parser.add_argument("--edition", choices=["morning", "afternoon", "evening"], default="morning")
     parser.add_argument("--theme", choices=["auto", "inflation", "labor", "yields", "growth", "debt_breadth"], default="auto")
     parser.add_argument("--charts-dir", default="daily-report/charts")
     parser.add_argument("--image-base-url", default="")
@@ -1988,8 +2589,9 @@ def main() -> None:
     parser.add_argument("--payload-file", default="/tmp/line_payload.json")
     parser.add_argument("--send-payload", action="store_true")
     parser.add_argument("--state-file", default="daily-report/alert_state.json")
+    parser.add_argument("--report-state-file", default="daily-report/report_state.json")
     args = parser.parse_args()
-    chart_files = ("market_trend.png", "macro_radar.png", "us_daily_focus.png")
+    chart_files = EDITION_CHARTS[args.edition]
 
     if args.send_payload:
         p = Path(args.payload_file)
@@ -2010,7 +2612,7 @@ def main() -> None:
             raise SystemExit(1)
         return
 
-    data = collect_all_data(mode=args.mode, theme_override=args.theme)
+    data = collect_all_data(mode=args.mode, theme_override=args.theme, edition=args.edition)
     if args.mode == "alert":
         state_path = Path(args.state_file) if args.state_file else None
         msgs, new_state = build_breaking_alert(data, state_path=state_path)
@@ -2029,9 +2631,37 @@ def main() -> None:
             print(f"[Alert] 已更新防重複狀態檔：{state_path}")
         return
 
-    generate_charts(data, Path(args.charts_dir))
-    commentary_msg = {"type": "text", "text": build_narrative_commentary(data)}
-    flex_msg = build_flex_carousel(data)
+    # Cross-edition deduplication so 09:30 / 16:30 / 22:30 never repeat the same headlines or VIP posts
+    report_state_path = Path(args.report_state_file) if args.report_state_file else None
+    seen_map = _load_report_state(report_state_path, data["ts"])
+    if args.edition in ("afternoon", "evening"):
+        fresh_cut = data["ts"] - 24 * 3600
+        only_recent = lambda lst: [it for it in lst if not it.get("ts") or it["ts"] >= fresh_cut]
+        data["vip"]["items"] = only_recent(_filter_unseen_items(data["vip"].get("items", []), seen_map))[:6]
+        data["news"]["finance"] = only_recent(_filter_unseen_items(data["news"].get("finance", []), seen_map))[:6]
+        data["news"]["war"] = only_recent(_filter_unseen_items(data["news"].get("war", []), seen_map))[:5]
+    else:
+        # Morning prefers overnight unseen items, with graceful fallback only if all lists were emptied (e.g. manual re-run)
+        f_vip = _filter_unseen_items(data["vip"].get("items", []), seen_map)[:6]
+        f_fin = _filter_unseen_items(data["news"].get("finance", []), seen_map)[:6]
+        f_war = _filter_unseen_items(data["news"].get("war", []), seen_map)[:5]
+        data["vip"]["items"] = f_vip if f_vip else data["vip"].get("items", [])[:3]
+        data["news"]["finance"] = f_fin if f_fin else data["news"].get("finance", [])[:3]
+        data["news"]["war"] = f_war if f_war else data["news"].get("war", [])[:3]
+
+    out_dir = Path(args.charts_dir)
+    if args.edition == "morning":
+        generate_charts(data, out_dir)
+        commentary_txt = build_narrative_commentary(data)
+    elif args.edition == "afternoon":
+        generate_afternoon_chart(data, out_dir)
+        commentary_txt = build_afternoon_commentary(data)
+    else:
+        generate_evening_chart(data, out_dir)
+        commentary_txt = build_evening_commentary(data)
+
+    commentary_msg = {"type": "text", "text": commentary_txt}
+    flex_msg = build_edition_flex(data, args.edition)
     if args.image_base_url:
         base, ts = args.image_base_url.rstrip("/"), data["ts"]
         img_msgs = [{"type": "image", "originalContentUrl": f"{base}/{fn}?v={ts}", "previewImageUrl": f"{base}/{fn}?v={ts}"} for fn in chart_files]
@@ -2039,9 +2669,12 @@ def main() -> None:
     else:
         msgs = [commentary_msg, flex_msg]
 
+    sent_batch = [*data["vip"].get("items", []), *data["news"].get("finance", []), *data["news"].get("war", [])]
+    _record_sent_items(report_state_path, seen_map, sent_batch, data["ts"])
+
     if args.generate_only:
         Path(args.payload_file).write_text(json.dumps(msgs, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[OK] 已生成：精簡文字速讀 → 3 張圖表（含近 7 日經濟數據圖）→ 互動新聞卡（專題：{data['theme_key']}）")
+        print(f"[OK] [{args.edition}] 已生成：文字速讀 → {len(chart_files)} 張圖表 → 互動卡（本批記錄 {len(sent_batch)} 則防重複指紋）")
         return
     if not push_line_messages(msgs):
         raise SystemExit(1)
