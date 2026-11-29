@@ -777,6 +777,155 @@ def fetch_upcoming_econ_calendar(days: int = 7) -> list[dict[str, Any]]:
     return picked
 
 
+def _translate_to_zh(text: str) -> str:
+    clean = re.sub(r"\s+", " ", text).strip()
+    if not clean:
+        return ""
+    try:
+        u = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&q=" + urllib.parse.quote(clean[:260])
+        d = json.loads(_http_get(u, timeout=6).decode("utf-8"))
+        out = "".join(seg[0] for seg in d[0] if seg and seg[0]).strip()
+        return out or clean[:120]
+    except Exception:
+        return clean[:120]
+
+
+def _first_sentence_snippet(text: str, max_len: int = 170) -> str:
+    s = re.sub(r"\s+", " ", text).strip()
+    if len(s) <= max_len:
+        return s
+    cut = s[:max_len]
+    for sep in (". ", "! ", "? "):
+        idx = cut.rfind(sep)
+        if idx >= 55:
+            return cut[:idx + 1]
+    return cut.rsplit(" ", 1)[0] + "…"
+
+
+def fetch_vip_statements(alert_only: bool = False) -> dict[str, Any]:
+    now_ts = int(datetime.now(tz=TZ_TW).timestamp())
+    trump_macro_kws = (
+        "tariff", "trade", "china", "iran", "russia", "ukraine", "israel", "taiwan",
+        "fed", "federal reserve", "powell", "interest rate", "inflation", "economy",
+        "oil", "energy", "dollar", "treasury", "debt", "tax", "sanction", "ceasefire",
+        "nuclear", "semiconductor", "chip", "export control", "jobs", "gdp", "opec",
+    )
+    trump_urgent_kws = (
+        "tariff", "sanction", "ceasefire", "strike", "military", "war", "nuclear",
+        "powell", "federal reserve", "interest rate", "oil", "iran", "taiwan", "embargo", "emergency",
+    )
+    trump_skip_kws = (
+        "thanksgiving", "christmas", "foxnews", "fox news", "shannon bream", "golf",
+        "fake news", "witch hunt", "video post from", "endorsement", "happy birthday", "ratings",
+    )
+    vip_noise = (
+        *NOISE_KEYWORDS, "CMoney", "爆料同學會", "放大鏡", "投資網誌", "標題 :", "香米", "玉米", "球賽", "娛樂",
+    )
+
+    vip_buckets: dict[str, list[dict[str, Any]]] = {
+        "川普・Truth": [], "馬斯克・X": [], "川普/白宮": [], "Fed/華爾街": [], "科技巨頭": [],
+    }
+    urgent_vip: list[dict[str, Any]] = []
+
+    # 1. Donald Trump Truth Social direct public archive RSS (auto-translated to zh-TW)
+    try:
+        root = ET.fromstring(_http_get("https://trumpstruth.org/feed", timeout=8, verify=False))
+        for it in root.findall(".//item")[:50]:
+            raw_t = (it.findtext("title") or "").strip().replace("\n", " ")
+            desc = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", it.findtext("description") or "")).strip()
+            body = raw_t if (len(raw_t) > 35 and not raw_t.startswith("[No Title]")) else desc
+            low = body.lower()
+            if len(body) < 35 or any(b in low for b in trump_skip_kws) or not any(k in low for k in trump_macro_kws):
+                continue
+            ts = 0
+            if pd := (it.findtext("pubDate") or ""):
+                try:
+                    ts = int(parsedate_to_datetime(pd).timestamp())
+                except Exception:
+                    pass
+            link = (it.findtext("link") or "").strip()
+            if not link.startswith("http"):
+                continue
+            if ts and ts >= now_ts - int(2.5 * 3600) and any(k in low for k in trump_urgent_kws):
+                zh = _translate_to_zh(_first_sentence_snippet(body, 190))
+                urgent_vip.append({"tag": "🗣️ 川普突發發文", "color": "#dc2626", "title": f"川普發文：{zh}", "url": link, "ts": ts, "src": "Truth Social"})
+            if not alert_only and (not ts or ts >= now_ts - 120 * 3600) and len(vip_buckets["川普・Truth"]) < 2:
+                zh = _translate_to_zh(_first_sentence_snippet(body, 175))
+                vip_buckets["川普・Truth"].append({"tag": "川普・Truth", "color": "#dc2626", "title": zh, "url": link, "ts": ts})
+    except Exception:
+        pass
+
+    if alert_only:
+        return {"items": [], "urgent": urgent_vip[:3]}
+
+    # 2. Federal Reserve Official Speeches & FOMC Press (auto-translated, freshest 1)
+    try:
+        fed_cands: list[dict[str, Any]] = []
+        for furl in ("https://www.federalreserve.gov/feeds/press_monetary.xml", "https://www.federalreserve.gov/feeds/speeches.xml"):
+            root = ET.fromstring(_http_get(furl, timeout=8))
+            for it in root.findall(".//item")[:4]:
+                t, link = (it.findtext("title") or "").strip(), (it.findtext("link") or "").strip()
+                ts = 0
+                if pd := (it.findtext("pubDate") or ""):
+                    try:
+                        ts = int(parsedate_to_datetime(pd).timestamp())
+                    except Exception:
+                        pass
+                if t and link.startswith("http") and (not ts or ts >= now_ts - 7 * 86400):
+                    fed_cands.append({"title": t, "url": link, "ts": ts})
+        fed_cands.sort(key=lambda x: x["ts"], reverse=True)
+        if fed_cands:
+            top = fed_cands[0]
+            vip_buckets["Fed/華爾街"].append({"tag": "Fed 官方", "color": "#0284c7", "title": _translate_to_zh(top["title"]), "url": top["url"], "ts": top["ts"]})
+    except Exception:
+        pass
+
+    # 3. VIP X / Social & Macro Voices (Musk, Bessent, Powell, Dalio, Buffett, Dimon, Ackman, Jensen Huang, Altman)
+    vip_queries = [
+        ("馬斯克・X", "#0f172a", '(馬斯克 OR "Elon Musk") (發文 OR 貼文 OR X平台 OR 推特 OR 警告 OR 星鏈 OR AI OR 美國 OR 政府) when:4d'),
+        ("川普/白宮", "#b91c1c", '(川普 OR 貝森特 OR 白宮) (關稅 OR 聯準會 OR 伊朗 OR 俄烏 OR 美債 OR 美元 OR 貿易) when:3d'),
+        ("Fed/華爾街", "#7c3aed", '(鮑爾 OR 華勒 OR 達里歐 OR 巴菲特 OR 戴蒙 OR 阿克曼 OR 橋水 OR 貝森特) (降息 OR 升息 OR 通膨 OR 美債 OR 美元 OR 經濟 OR 警告) when:4d'),
+        ("科技巨頭", "#0d9488", '(黃仁勳 OR 奧特曼 OR OpenAI OR 蘇姿丰) (晶片 OR AI OR 出口管制 OR 國會 OR 談話 OR 發文) when:3d'),
+    ]
+    for grp, col, q in vip_queries:
+        try:
+            u = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+            root = ET.fromstring(_http_get(u, timeout=8, verify=False))
+            for it in root.findall(".//item")[:15]:
+                raw, link = (it.findtext("title") or "").strip(), (it.findtext("link") or "").strip()
+                if not link.startswith("http") or any(b in raw for b in vip_noise):
+                    continue
+                title = re.sub(r"\s*[-–|｜]\s*[^-–|｜]{2,20}$", "", raw).strip()
+                if len(title) < 10:
+                    continue
+                ts = 0
+                if pd := (it.findtext("pubDate") or ""):
+                    try:
+                        ts = int(parsedate_to_datetime(pd).timestamp())
+                    except Exception:
+                        pass
+                vip_buckets[grp].append({"tag": grp, "color": col, "title": title, "url": link, "ts": ts})
+                if len(vip_buckets[grp]) >= 3:
+                    break
+        except Exception:
+            pass
+
+    # Balanced pick across all 5 VIP lanes (up to 6 items, deduplicated)
+    picked, seen = [], []
+    for _ in range(2):
+        for grp in ("川普・Truth", "馬斯克・X", "Fed/華爾街", "川普/白宮", "科技巨頭"):
+            for item in vip_buckets[grp]:
+                if not any(_is_similar_title(item["title"], s) for s in seen):
+                    seen.append(item["title"])
+                    picked.append(item)
+                    break
+            if len(picked) >= 6:
+                break
+        if len(picked) >= 6:
+            break
+    return {"items": picked[:6], "urgent": urgent_vip[:3]}
+
+
 def collect_all_data(mode: str = "all", theme_override: str = "auto") -> dict[str, Any]:
     now = datetime.now(tz=TZ_TW)
     default_key, default_title = WEEKDAY_THEMES[now.weekday()]
@@ -789,38 +938,40 @@ def collect_all_data(mode: str = "all", theme_override: str = "auto") -> dict[st
     }
     theme_key, theme_title = (theme_override, f"深度專題｜{theme_map[theme_override]}") if theme_override in theme_map else (default_key, default_title)
 
-    # Fast path for 24/7 breaking alert patrol (~3-5 seconds)
+    # Fast path for 24/7 breaking alert patrol (~4-6 seconds, now includes Trump Truth Social instant monitor!)
     if mode == "alert":
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            f_mkt, f_nws = ex.submit(fetch_all_markets), ex.submit(fetch_diversified_news, True)
-            markets, news = f_mkt.result(15), f_nws.result(15)
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            f_mkt, f_nws, f_vip = ex.submit(fetch_all_markets), ex.submit(fetch_diversified_news, True), ex.submit(fetch_vip_statements, True)
+            markets, news, vip = f_mkt.result(15), f_nws.result(15), f_vip.result(15)
+        news["breaking_instant"] = (vip.get("urgent", []) + news.get("breaking_instant", []))[:6]
         return {
             "ts": int(now.timestamp()), "generated_at": now.strftime("%Y-%m-%d %H:%M"), "date_str": now.strftime("%Y/%m/%d"),
             "mode": mode, "theme_key": theme_key, "theme_title": theme_title,
             "markets": markets, "twse": {"ok": False, "institutional": {}, "margin": {}, "turnover_bn": None},
             "taifex": {"ok": False, "tx_oi": {}, "pcr": {}}, "tw_macro": {"ok": False}, "us_macro": {"ok": False},
-            "news": news, "econ_calendar": [],
+            "news": news, "econ_calendar": [], "vip": vip,
         }
 
     twse_box: dict[str, Any] = {"data": {"ok": False, "institutional": {}, "margin": {}, "turnover_bn": None}}
     t_twse = threading.Thread(target=lambda: twse_box.__setitem__("data", fetch_twse_chips()), daemon=True)
     t_twse.start()
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=7) as ex:
         f_mkt = ex.submit(fetch_all_markets)
         f_tai = ex.submit(fetch_taifex)
         f_twm = ex.submit(fetch_taiwan_macro)
         f_usm = ex.submit(fetch_us_macro)
         f_nws = ex.submit(fetch_diversified_news, False)
         f_cal = ex.submit(fetch_upcoming_econ_calendar, 7)
-        markets, taifex, tw_macro, us_macro, news, econ_cal = (
-            f_mkt.result(20), f_tai.result(20), f_twm.result(20), f_usm.result(20), f_nws.result(20), f_cal.result(15)
+        f_vip = ex.submit(fetch_vip_statements, False)
+        markets, taifex, tw_macro, us_macro, news, econ_cal, vip = (
+            f_mkt.result(20), f_tai.result(20), f_twm.result(20), f_usm.result(20), f_nws.result(20), f_cal.result(15), f_vip.result(20)
         )
     t_twse.join(timeout=8)
     return {
         "ts": int(now.timestamp()), "generated_at": now.strftime("%Y-%m-%d %H:%M"), "date_str": now.strftime("%Y/%m/%d"),
         "mode": mode, "theme_key": theme_key, "theme_title": theme_title,
         "markets": markets, "twse": twse_box["data"], "taifex": taifex, "tw_macro": tw_macro, "us_macro": us_macro,
-        "news": news, "econ_calendar": econ_cal,
+        "news": news, "econ_calendar": econ_cal, "vip": vip,
     }
 
 
@@ -995,15 +1146,24 @@ def build_narrative_commentary(data: dict[str, Any]) -> str:
     else:
         method = "採「核心長抱＋逢回加碼」：總經與資金友善，維持 7～8 成核心部位（市值型／績優股），留 2～3 成現金逢回承接。"
 
-    return "\n".join([
+    vip_items = data.get("vip", {}).get("items", [])
+    vip_line = ""
+    if vip_items:
+        top_v = vip_items[0]
+        short_v = top_v["title"][:44] + ("…" if len(top_v["title"]) > 44 else "")
+        vip_line = f"🗣️ 大人物動向（{top_v['tag']}）：{short_v}"
+
+    out_lines = [
         f"🎙️【總經數據與資金情勢解讀】{data['date_str']}",
         "",
         f"💰 情勢與資金：{'；'.join(flow_bits)}。",
         f"🧭 總經分析：{'；'.join(macro_bits)}。",
         f"🎯 操作方式（{s['level']}）：{method}",
-        "",
-        "👇 下方依序附 3 張數據圖表（含近 7 日經濟數據圖）與新聞卡",
-    ])
+    ]
+    if vip_line:
+        out_lines.append(vip_line)
+    out_lines.extend(["", "👇 下方依序附 3 張數據圖表（含近 7 日經濟數據圖）與大人物／新聞卡"])
+    return "\n".join(out_lines)
 
 
 # ===========================================================================
@@ -1591,16 +1751,18 @@ def generate_charts(data: dict[str, Any], out_dir: Path) -> list[Path]:
 
 
 def _news_row(item: dict[str, Any]) -> dict[str, Any]:
-    return {
+    row: dict[str, Any] = {
         "type": "box", "layout": "vertical", "margin": "md", "paddingAll": "8px",
         "backgroundColor": "#f8fafc", "cornerRadius": "8px",
-        "action": {"type": "uri", "uri": item["url"]},
         "contents": [
-            {"type": "box", "layout": "horizontal", "justifyContent": "center", "backgroundColor": item.get("color", "#0284c7"), "cornerRadius": "4px", "paddingStart": "6px", "paddingEnd": "6px", "paddingTop": "2px", "paddingBottom": "2px", "width": "88px",
+            {"type": "box", "layout": "horizontal", "justifyContent": "center", "backgroundColor": item.get("color", "#0284c7"), "cornerRadius": "4px", "paddingStart": "6px", "paddingEnd": "6px", "paddingTop": "2px", "paddingBottom": "2px", "width": "98px",
              "contents": [{"type": "text", "text": item["tag"], "size": "xxs", "weight": "bold", "color": "#ffffff", "align": "center", "wrap": False}]},
             {"type": "text", "text": item["title"], "size": "xs", "weight": "bold", "color": "#0f172a", "wrap": True, "maxLines": 2, "margin": "xs"},
         ],
     }
+    if item.get("url", "").startswith("http") and len(item["url"]) <= 950:
+        row["action"] = {"type": "uri", "uri": item["url"]}
+    return row
 
 
 def build_flex_carousel(data: dict[str, Any]) -> dict[str, Any]:
@@ -1637,6 +1799,15 @@ def build_flex_carousel(data: dict[str, Any]) -> dict[str, Any]:
              "contents": [{"type": "text", "text": f"💡 操作方式：{s['advice']}", "size": "xs", "weight": "bold", "color": "#92400e", "wrap": True}]},
         ]},
     }
+    vip_items = data.get("vip", {}).get("items", [])
+    b_vip = {
+        "type": "bubble", "size": "mega",
+        "header": {"type": "box", "layout": "vertical", "backgroundColor": "#312e81", "paddingAll": "14px", "contents": [
+            {"type": "text", "text": "🗣️ 大人物社群與重磅發言（點看全文）", "color": "#ffffff", "size": "sm", "weight": "bold"},
+            {"type": "text", "text": "川普 Truth 直譯・馬斯克 X・Fed・華爾街・科技巨頭", "color": "#c7d2fe", "size": "xxs", "margin": "xs"},
+        ]},
+        "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": [_news_row(v) for v in vip_items] or [{"type": "text", "text": "近期暫無新增大人物重大發言", "size": "xs", "color": "#64748b"}]},
+    }
     b2 = {
         "type": "bubble", "size": "mega",
         "header": {"type": "box", "layout": "vertical", "backgroundColor": "#0f172a", "paddingAll": "14px", "contents": [
@@ -1655,37 +1826,8 @@ def build_flex_carousel(data: dict[str, Any]) -> dict[str, Any]:
         "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": [_news_row(n) for n in data["news"]["war"]] or [{"type": "text", "text": "近期暫無重大新增戰事頭條", "size": "xs", "color": "#64748b"}]},
     }
 
-    def _econ_row(ev: dict[str, Any]) -> dict[str, Any]:
-        vals = " ｜ ".join(x for x in [
-            f"預期 {ev['forecast']}" if ev.get("forecast") and ev["forecast"] != "—" else "",
-            f"前值 {ev['previous']}" if ev.get("previous") and ev["previous"] != "—" else "",
-        ] if x) or "待市場共識更新"
-        return {
-            "type": "box", "layout": "vertical", "margin": "sm", "paddingAll": "8px",
-            "backgroundColor": "#f8fafc", "cornerRadius": "8px",
-            "contents": [
-                {"type": "box", "layout": "horizontal", "alignItems": "center", "spacing": "sm", "contents": [
-                    {"type": "box", "layout": "horizontal", "justifyContent": "center", "backgroundColor": ev.get("color", "#1e40af"), "cornerRadius": "4px", "paddingStart": "6px", "paddingEnd": "6px", "paddingTop": "2px", "paddingBottom": "2px", "flex": 0,
-                     "contents": [{"type": "text", "text": f"{ev['country_lbl']}・{ev['tier_lbl']}", "size": "xxs", "weight": "bold", "color": "#ffffff", "wrap": False}]},
-                    {"type": "text", "text": ev["date_lbl"], "size": "xxs", "weight": "bold", "color": "#475569", "align": "end", "flex": 1},
-                ]},
-                {"type": "text", "text": ev["title"], "size": "xs", "weight": "bold", "color": "#0f172a", "wrap": True, "margin": "xs"},
-                {"type": "text", "text": vals, "size": "xxs", "color": "#64748b", "margin": "xs", "wrap": True},
-            ],
-        }
-
-    cal_rows = [_econ_row(ev) for ev in data.get("econ_calendar", [])[:9]]
-    b4 = {
-        "type": "bubble", "size": "mega",
-        "header": {"type": "box", "layout": "vertical", "backgroundColor": "#1e3a8a", "paddingAll": "14px", "contents": [
-            {"type": "text", "text": "📅 近 7 日重要經濟數據公布", "color": "#ffffff", "size": "sm", "weight": "bold"},
-            {"type": "text", "text": "台美與主要央行重磅數據・台灣時間 (UTC+8)", "color": "#bfdbfe", "size": "xxs", "margin": "xs"},
-        ]},
-        "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "contents": cal_rows or [{"type": "text", "text": "未來 7 日暫無排定重大經濟數據公布", "size": "xs", "color": "#64748b"}]},
-    }
-
-    tw_txt = f"台股 {twii['price']:,.0f}({_fmt_pct(twii['pct_1d'])})" if twii else "台美戰情"
-    return {"type": "flex", "altText": f"{s['level']}｜{tw_txt}｜{data['theme_title']}"[:390], "contents": {"type": "carousel", "contents": [b1, b2, b3, b4]}}
+    y10_txt = f"美債10Y {y10:.2f}%" if y10 is not None else "台美總經"
+    return {"type": "flex", "altText": f"{s['level']}｜{y10_txt}｜{data['theme_title']}"[:390], "contents": {"type": "carousel", "contents": [b1, b_vip, b2, b3]}}
 
 
 def _load_alert_state(state_path: Path | None, now_ts: int) -> dict[str, Any]:
