@@ -2,25 +2,30 @@ name: Daily Market & Macro Report (LINE)
 
 on:
   schedule:
-    # 台灣時間 (UTC+8) 每天早上 09:30（UTC 01:30）-> 完整 3 圖＋4 頁卡片（含近7日經濟數據）＋白話解說
+    # ☀️ 台灣時間每天 09:30（UTC 01:30）-> 早報：完整 3 圖（含近7日經濟數據）＋ 4 張互動卡 ＋ 總經速讀
     - cron: '30 1 * * *'
-    # 台灣時間 (UTC+8) 週一～週五 下午 16:30（UTC 08:30）-> 台股盤後法人籌碼與收盤更新
+    # 🌇 台灣時間週一～週五 16:30（UTC 08:30）-> 盤後報：台灣最新法人資金圖 ＋ 午間新增 3 卡（不重複早報）
     - cron: '30 8 * * 1-5'
-    # 全天候 24 小時（含週末）每 30 分鐘巡邏：突發戰事、央行／關稅／重大急變與行情劇烈波動（沒大事靜音且零 commit）
+    # 🌙 台灣時間每天 22:30（UTC 14:30）-> 晚報：歐美數據開獎與倒數＋美盤資金圖 ＋ 晚間新增 3 卡（不重複早午報）
+    - cron: '30 14 * * *'
+    # 🚨 全天候 24 小時（含週末）每 30 分鐘巡邏：突發戰事、川普重磅發文、央行／關稅／金融災變（沒大事靜音且零 commit）
     - cron: '0 * * * *'
-    - cron: '30 0,2-7,9-23 * * *'
+    - cron: '30 0,2-7,9-13,15-23 * * *'
+    - cron: '30 8 * * 0,6'
   workflow_dispatch:
     inputs:
-      mode:
-        description: '報告模式 (all=完整3圖+4卡+白話解說, alert=突發戰事與即時大事檢查)'
+      edition:
+        description: '手動測試時段 (morning=09:30早報, afternoon=16:30盤後, evening=22:30晚報, alert=即時突發快訊)'
         required: true
-        default: 'all'
+        default: 'morning'
         type: choice
         options:
-          - all
+          - morning
+          - afternoon
+          - evening
           - alert
       theme:
-        description: '美國經濟專題圖 (auto=依星期自動輪替, 或手動指定主題)'
+        description: '早報美國經濟專題圖 (auto=依星期自動輪替, 或手動指定主題)'
         required: true
         default: 'auto'
         type: choice
@@ -55,21 +60,37 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Determine mode and theme
+      - name: Determine mode, edition and theme
         id: mode
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "report_mode=${{ github.event.inputs.mode }}" >> $GITHUB_OUTPUT
+            if [ "${{ github.event.inputs.edition }}" = "alert" ]; then
+              echo "report_mode=alert" >> $GITHUB_OUTPUT
+              echo "edition=morning" >> $GITHUB_OUTPUT
+            else
+              echo "report_mode=all" >> $GITHUB_OUTPUT
+              echo "edition=${{ github.event.inputs.edition }}" >> $GITHUB_OUTPUT
+            fi
             echo "theme=${{ github.event.inputs.theme }}" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event.schedule }}" = "30 1 * * *" ] || [ "${{ github.event.schedule }}" = "30 8 * * 1-5" ]; then
+          elif [ "${{ github.event.schedule }}" = "30 1 * * *" ]; then
             echo "report_mode=all" >> $GITHUB_OUTPUT
+            echo "edition=morning" >> $GITHUB_OUTPUT
+            echo "theme=auto" >> $GITHUB_OUTPUT
+          elif [ "${{ github.event.schedule }}" = "30 8 * * 1-5" ]; then
+            echo "report_mode=all" >> $GITHUB_OUTPUT
+            echo "edition=afternoon" >> $GITHUB_OUTPUT
+            echo "theme=auto" >> $GITHUB_OUTPUT
+          elif [ "${{ github.event.schedule }}" = "30 14 * * *" ]; then
+            echo "report_mode=all" >> $GITHUB_OUTPUT
+            echo "edition=evening" >> $GITHUB_OUTPUT
             echo "theme=auto" >> $GITHUB_OUTPUT
           else
             echo "report_mode=alert" >> $GITHUB_OUTPUT
+            echo "edition=morning" >> $GITHUB_OUTPUT
             echo "theme=auto" >> $GITHUB_OUTPUT
           fi
 
-      # ===== 24/7 突發戰事與即時大事快速巡邏（免裝繪圖套件，約 5 秒完成）=====
+      # ===== 24/7 突發戰事與大人物重磅快訊巡邏（免裝繪圖套件，約 5 秒完成）=====
       - name: Run 24/7 instant breaking alert patrol
         if: steps.mode.outputs.report_mode == 'alert'
         env:
@@ -94,7 +115,7 @@ jobs:
             fi
           fi
 
-      # ===== 例行完整報告（3 圖＋4 頁卡片含近7日經濟數據＋白話盤勢解說）=====
+      # ===== 每日三時段無重複專報（09:30 早報 / 16:30 盤後 / 22:30 晚報）=====
       - name: Install chart engine and CJK fonts
         if: steps.mode.outputs.report_mode != 'alert'
         run: |
@@ -102,25 +123,29 @@ jobs:
           sudo apt-get install -y -qq fonts-noto-cjk || sudo apt-get install -y -qq fonts-wqy-zenhei
           pip install -q matplotlib
 
-      - name: Fetch data and render 3 high-res charts
+      - name: Fetch data, deduplicate across editions, and render chart(s)
         if: steps.mode.outputs.report_mode != 'alert'
         run: |
           python3 daily-report/bot.py \
             --mode all \
+            --edition "${{ steps.mode.outputs.edition }}" \
             --theme "${{ steps.mode.outputs.theme }}" \
             --generate-only \
             --charts-dir daily-report/charts \
+            --report-state-file daily-report/report_state.json \
             --payload-file /tmp/line_payload.json
 
-      - name: Publish 3 chart images to GitHub for LINE preview
+      - name: Publish chart(s) and deduplication state to GitHub
         id: publish
         if: steps.mode.outputs.report_mode != 'alert'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add daily-report/charts/market_trend.png daily-report/charts/macro_radar.png daily-report/charts/us_daily_focus.png
+          for f in daily-report/charts/market_trend.png daily-report/charts/macro_radar.png daily-report/charts/us_daily_focus.png daily-report/charts/afternoon_funds.png daily-report/charts/evening_us_pulse.png daily-report/report_state.json; do
+            [ -f "$f" ] && git add "$f"
+          done
           if ! git diff --cached --quiet; then
-            git commit -m "chore: update daily visual charts [skip ci]"
+            git commit -m "chore: update ${{ steps.mode.outputs.edition }} charts & dedup state [skip ci]"
             git pull --rebase --autostash origin main || true
             git push origin main
             sleep 2
@@ -128,7 +153,7 @@ jobs:
           SHA=$(git rev-parse HEAD)
           echo "base_url=https://raw.githubusercontent.com/${{ github.repository }}/${SHA}/daily-report/charts" >> $GITHUB_OUTPUT
 
-      - name: Push 3 charts, 4 cards & commentary to LINE
+      - name: Push edition text, chart(s) & fresh cards to LINE
         if: steps.mode.outputs.report_mode != 'alert'
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
@@ -136,5 +161,6 @@ jobs:
         run: |
           python3 daily-report/bot.py \
             --send-payload \
+            --edition "${{ steps.mode.outputs.edition }}" \
             --payload-file /tmp/line_payload.json \
             --image-base-url "${{ steps.publish.outputs.base_url }}"
