@@ -1,9 +1,5 @@
 {
   "sent_news": {
-    "美國2年多來最大宗銀行倒閉案聯合富達銀行遭接管": 1795947543,
-    "https://www.cna.com.tw/news/aopl/202611290123.aspx": 1795947543,
-    "美國驚爆2年來最大銀行倒閉案近2000億資產遭接": 1795947543,
-    "https://news.google.com/rss/articles/CBMiUkFVX3lxTFBlUzV4bVFyQm5DbVl6QUNPajA3cHBQMWF0UDZPLTFTT0JURGhIZTNVX3R6SC1XV1lfU0NEQUxTZHgzd1hlOENSbER1c1RfWk0xVEHSAVBBVV95cUxQczVTejhQcGZmWTd5Z0ZqTUd1RWVKQkQzbjdERkxVUkFhb29JNkFQLWRkZ3BLUEpoMDh3NW93eFV5bVdxX1hnLUpwYWNfVmp3eg?oc=5": 1795947543,
     "川普發文rtschoenlawiraniancu": 1795988062,
     "https://www.trumpstruth.org/statuses/43774": 1795988062,
     "快訊阿拉斯加規模74強震發布海嘯警報": 1796014622,
@@ -17,12 +13,11 @@
     "金正恩將訪中分析透過習近平向美表達不放棄核武": 1796032922,
     "https://www.cna.com.tw/news/acn/202611300152.aspx": 1796032922,
     "荷姆茲海峽恢復正常通航成最不可能情境美國武力攔截": 1796032922,
-    "https://news.google.com/rss/articles/CBMiT0FVX3lxTFBmQjV0SWJJUk9HLU9fRjBqMGhPTUpZX3lMQ29KcVRvM29oNWJGa0ZvSm5adkcxdFpMdjktbGp0bEZ2N2VpeVJ5NmwzODhidUU?oc=5": 1796032922
+    "https://news.google.com/rss/articles/CBMiT0FVX3lxTFBmQjV0SWJJUk9HLU9fRjBqMGhPTUpZX3lMQ29KcVRvM29oNWJGa0ZvSm5adkcxdFpMdjktbGp0bEZ2N2VpeVJ5NmwzODhidUU?oc=5": 1796032922,
+    "川普發文asilentwargripsirana": 1796057084,
+    "https://www.trumpstruth.org/statuses/43785": 1796057084,
+    "墨西哥南部發生規模68地震首都響起地震警報": 1796057084,
+    "https://www.cna.com.tw/news/aopl/202611300307.aspx": 1796057084
   },
-  "sent_shocks": {
-    "^TWII": {
-      "ts": 1796003556,
-      "pct": 2.87
-    }
-  }
+  "sent_shocks": {}
 }
