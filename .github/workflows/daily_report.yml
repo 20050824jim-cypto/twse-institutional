@@ -2,16 +2,13 @@ name: Daily Market & Macro Report (LINE)
 
 on:
   schedule:
-    # ☀️ 台灣時間每天 09:30（UTC 01:30）-> 早報：完整 3 圖（含近7日經濟數據）＋ 4 張互動卡 ＋ 總經速讀
-    - cron: '30 1 * * *'
-    # 🌇 台灣時間週一～週五 16:30（UTC 08:30）-> 盤後報：台灣最新法人資金圖 ＋ 午間新增 3 卡（不重複早報）
-    - cron: '30 8 * * 1-5'
-    # 🌙 台灣時間每天 22:30（UTC 14:30）-> 晚報：歐美數據開獎與倒數＋美盤資金圖 ＋ 晚間新增 3 卡（不重複早午報）
-    - cron: '30 14 * * *'
-    # 🚨 全天候 24 小時（含週末）每 30 分鐘巡邏：突發戰事、川普重磅發文、央行／關稅／金融災變（沒大事靜音且零 commit）
-    - cron: '0 * * * *'
-    - cron: '30 0,2-7,9-13,15-23 * * *'
-    - cron: '30 8 * * 0,6'
+    # 改用離峰分鐘 (:25, :55) 避開 GitHub Actions 整點/半點大塞車與漏觸發
+    # 內建「自動補發防漏機制 (edition_state.json)」：
+    #   ☀️ 09:20~13:00 (每天)     -> 尚未寄出早報就自動送「09:30 早報」，送完當日不再重複
+    #   🌇 16:20~20:00 (週一～五) -> 尚未寄出盤後就自動送「16:30 盤後報」
+    #   🌙 22:20~23:59 (每天)     -> 尚未寄出晚報就自動送「22:30 晚報」
+    #   🚨 其餘每 30 分鐘         -> 全天候 24H 突發戰事／川普發文／大事快訊巡邏（沒事靜音）
+    - cron: '25,55 * * * *'
   workflow_dispatch:
     inputs:
       edition:
@@ -60,35 +57,59 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Determine mode, edition and theme
+      - name: Determine mode, edition and theme (with auto catch-up)
         id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_EDITION: ${{ github.event.inputs.edition }}
+          INPUT_THEME: ${{ github.event.inputs.theme }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${{ github.event.inputs.edition }}" = "alert" ]; then
-              echo "report_mode=alert" >> $GITHUB_OUTPUT
-              echo "edition=morning" >> $GITHUB_OUTPUT
-            else
-              echo "report_mode=all" >> $GITHUB_OUTPUT
-              echo "edition=${{ github.event.inputs.edition }}" >> $GITHUB_OUTPUT
-            fi
-            echo "theme=${{ github.event.inputs.theme }}" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event.schedule }}" = "30 1 * * *" ]; then
-            echo "report_mode=all" >> $GITHUB_OUTPUT
-            echo "edition=morning" >> $GITHUB_OUTPUT
-            echo "theme=auto" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event.schedule }}" = "30 8 * * 1-5" ]; then
-            echo "report_mode=all" >> $GITHUB_OUTPUT
-            echo "edition=afternoon" >> $GITHUB_OUTPUT
-            echo "theme=auto" >> $GITHUB_OUTPUT
-          elif [ "${{ github.event.schedule }}" = "30 14 * * *" ]; then
-            echo "report_mode=all" >> $GITHUB_OUTPUT
-            echo "edition=evening" >> $GITHUB_OUTPUT
-            echo "theme=auto" >> $GITHUB_OUTPUT
-          else
-            echo "report_mode=alert" >> $GITHUB_OUTPUT
-            echo "edition=morning" >> $GITHUB_OUTPUT
-            echo "theme=auto" >> $GITHUB_OUTPUT
-          fi
+          python3 - <<'PY'
+          import json, os
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          now_tw = datetime.now(timezone(timedelta(hours=8)))
+          today = now_tw.strftime("%Y-%m-%d")
+          hm = now_tw.hour * 60 + now_tw.minute
+          wd = now_tw.weekday()  # 0=Mon .. 6=Sun
+
+          event_name = os.environ.get("EVENT_NAME", "")
+          inp_ed = os.environ.get("INPUT_EDITION", "morning")
+          inp_th = os.environ.get("INPUT_THEME", "auto")
+
+          state_file = Path("daily-report/edition_state.json")
+          sent_today = []
+          if state_file.exists():
+              try:
+                  sent_today = json.loads(state_file.read_text(encoding="utf-8")).get(today, [])
+              except Exception:
+                  sent_today = []
+
+          if event_name == "workflow_dispatch":
+              if inp_ed == "alert":
+                  mode, ed = "alert", "morning"
+              else:
+                  mode, ed = "all", inp_ed
+              theme = inp_th
+          else:
+              theme = "auto"
+              if 9 * 60 + 20 <= hm < 13 * 60 and "morning" not in sent_today:
+                  mode, ed = "all", "morning"
+              elif wd < 5 and 16 * 60 + 20 <= hm < 20 * 60 and "afternoon" not in sent_today:
+                  mode, ed = "all", "afternoon"
+              elif 22 * 60 + 20 <= hm <= 23 * 60 + 59 and "evening" not in sent_today:
+                  mode, ed = "all", "evening"
+              else:
+                  mode, ed = "alert", "morning"
+
+          print(f"[Scheduler] TW={now_tw.strftime('%Y-%m-%d %H:%M')} (wd={wd}) | sent_today={sent_today} -> mode={mode}, edition={ed}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"report_mode={mode}\n")
+              f.write(f"edition={ed}\n")
+              f.write(f"theme={theme}\n")
+              f.write(f"today_tw={today}\n")
+          PY
 
       # ===== 24/7 突發戰事與大人物重磅快訊巡邏（免裝繪圖套件，約 5 秒完成）=====
       - name: Run 24/7 instant breaking alert patrol
@@ -135,13 +156,39 @@ jobs:
             --report-state-file daily-report/report_state.json \
             --payload-file /tmp/line_payload.json
 
-      - name: Publish chart(s) and deduplication state to GitHub
+      - name: Publish chart(s) and state to GitHub
         id: publish
         if: steps.mode.outputs.report_mode != 'alert'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EDITION: ${{ steps.mode.outputs.edition }}
+          TODAY_TW: ${{ steps.mode.outputs.today_tw }}
         run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          if os.environ.get("EVENT_NAME") == "schedule":
+              p = Path("daily-report/edition_state.json")
+              data = {}
+              if p.exists():
+                  try:
+                      data = json.loads(p.read_text(encoding="utf-8"))
+                  except Exception:
+                      data = {}
+              today, ed = os.environ["TODAY_TW"], os.environ["EDITION"]
+              lst = list(data.get(today, []))
+              if ed not in lst:
+                  lst.append(ed)
+              data[today] = lst
+              for k in sorted(data.keys())[:-4]:
+                  del data[k]
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+          PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in daily-report/charts/market_trend.png daily-report/charts/macro_radar.png daily-report/charts/us_daily_focus.png daily-report/charts/afternoon_funds.png daily-report/charts/evening_us_pulse.png daily-report/report_state.json; do
+          for f in daily-report/charts/market_trend.png daily-report/charts/macro_radar.png daily-report/charts/us_daily_focus.png daily-report/charts/afternoon_funds.png daily-report/charts/evening_us_pulse.png daily-report/report_state.json daily-report/edition_state.json; do
             [ -f "$f" ] && git add "$f"
           done
           if ! git diff --cached --quiet; then
