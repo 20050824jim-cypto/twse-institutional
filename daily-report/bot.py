@@ -379,135 +379,214 @@ def fetch_taiwan_macro() -> dict[str, Any]:
     return result
 
 
+def _fetch_fred_csv(series_id: str, cosd: str, timeout: int = 8) -> list[tuple[str, float]]:
+    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}&cosd={cosd}"
+    req = urllib.request.Request(url, headers={"User-Agent": "curl/8.5.0"})
+    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context(True)) as resp:
+        text = resp.read().decode("utf-8-sig", errors="replace")
+    out: list[tuple[str, float]] = []
+    for row in csv.reader(io.StringIO(text)):
+        if len(row) >= 2 and row[0] != "observation_date" and row[1] not in ("", "."):
+            if (v := _to_float(row[1])) is not None:
+                out.append((row[0].strip(), v))
+    return out
+
+
 def fetch_us_macro(rates_only: bool = False) -> dict[str, Any]:
     result: dict[str, Any] = {"ok": False, "treasury_hist": [], "yield_curves": {}, "treasury": {}, "rates": {}, "bls": {}, "bls_hist": {}, "bea": {}, "bea_hist": {}, "fiscal": {}}
     yr_now = datetime.now(tz=TZ_TW).year
     tenors = [("1 Mo", "1M"), ("3 Mo", "3M"), ("6 Mo", "6M"), ("1 Yr", "1Y"), ("2 Yr", "2Y"), ("5 Yr", "5Y"), ("10 Yr", "10Y"), ("30 Yr", "30Y")]
 
-    for yr in (yr_now, yr_now - 1):
+    def _get_treasury() -> dict[str, Any]:
+        for yr in (yr_now, yr_now - 1):
+            try:
+                url = f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{yr}/all?type=daily_treasury_yield_curve&field_tdr_date_value={yr}&page&_format=csv"
+                rows = list(csv.DictReader(io.StringIO(_http_get(url, timeout=8).decode("utf-8-sig", errors="replace"))))
+                if rows:
+                    hist = []
+                    for r in reversed(rows[:130]):
+                        y3m, y2, y10 = _to_float(r.get("3 Mo")), _to_float(r.get("2 Yr")), _to_float(r.get("10 Yr"))
+                        if y2 is not None and y10 is not None:
+                            parts = r.get("Date", "").split("/")
+                            hist.append({"date": f"{parts[0]}/{parts[1]}" if len(parts) >= 2 else r.get("Date", ""), "y3m": y3m, "y2": y2, "y10": y10})
+                    extract = lambda row: {"date": row.get("Date", ""), "labels": [lbl for _, lbl in tenors], "values": [_to_float(row.get(k)) for k, _ in tenors]}
+                    yc = {"now": extract(rows[0]), "m1": extract(rows[min(21, len(rows) - 1)]), "m6": extract(rows[min(125, len(rows) - 1)])}
+                    lat, prv = rows[0], (rows[1] if len(rows) > 1 else {})
+                    y3m, y2, y10, y30, p10 = _to_float(lat.get("3 Mo")), _to_float(lat.get("2 Yr")), _to_float(lat.get("10 Yr")), _to_float(lat.get("30 Yr")), _to_float(prv.get("10 Yr"))
+                    tr = {
+                        "date": lat.get("Date", ""), "y3m": y3m, "y2": y2, "y10": y10, "y30": y30,
+                        "y10_bps": round((y10 - p10) * 100, 1) if (y10 is not None and p10 is not None) else None,
+                        "spread_10_2": round(y10 - y2, 2) if (y10 is not None and y2 is not None) else None,
+                        "spread_10_3m": round(y10 - y3m, 2) if (y10 is not None and y3m is not None) else None,
+                    }
+                    return {"treasury_hist": hist, "yield_curves": yc, "treasury": tr}
+            except Exception:
+                pass
+        # Fallback to FRED daily DGS10/DGS2/DGS3MO if Treasury.gov temporarily fails
         try:
-            url = f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{yr}/all?type=daily_treasury_yield_curve&field_tdr_date_value={yr}&page&_format=csv"
-            rows = list(csv.DictReader(io.StringIO(_http_get(url, timeout=10).decode("utf-8-sig", errors="replace"))))
-            if rows:
-                hist = []
-                for r in reversed(rows[:130]):
-                    y3m, y2, y10 = _to_float(r.get("3 Mo")), _to_float(r.get("2 Yr")), _to_float(r.get("10 Yr"))
-                    if y2 is not None and y10 is not None:
-                        parts = r.get("Date", "").split("/")
-                        hist.append({"date": f"{parts[0]}/{parts[1]}" if len(parts) >= 2 else r.get("Date", ""), "y3m": y3m, "y2": y2, "y10": y10})
-                result["treasury_hist"] = hist
-                extract = lambda row: {"date": row.get("Date", ""), "labels": [lbl for _, lbl in tenors], "values": [_to_float(row.get(k)) for k, _ in tenors]}
-                result["yield_curves"] = {"now": extract(rows[0]), "m1": extract(rows[min(21, len(rows) - 1)]), "m6": extract(rows[min(125, len(rows) - 1)])}
-                lat, prv = rows[0], (rows[1] if len(rows) > 1 else {})
-                y3m, y2, y10, y30, p10 = _to_float(lat.get("3 Mo")), _to_float(lat.get("2 Yr")), _to_float(lat.get("10 Yr")), _to_float(lat.get("30 Yr")), _to_float(prv.get("10 Yr"))
-                result["treasury"] = {
-                    "date": lat.get("Date", ""), "y3m": y3m, "y2": y2, "y10": y10, "y30": y30,
-                    "y10_bps": round((y10 - p10) * 100, 1) if (y10 is not None and p10 is not None) else None,
-                    "spread_10_2": round(y10 - y2, 2) if (y10 is not None and y2 is not None) else None,
-                    "spread_10_3m": round(y10 - y3m, 2) if (y10 is not None and y3m is not None) else None,
+            d10 = dict(_fetch_fred_csv("DGS10", f"{yr_now - 1}-06-01", timeout=6))
+            d2 = dict(_fetch_fred_csv("DGS2", f"{yr_now - 1}-06-01", timeout=6))
+            d3m = dict(_fetch_fred_csv("DGS3MO", f"{yr_now - 1}-06-01", timeout=6))
+            dates = sorted(set(d10) & set(d2))[-130:]
+            if dates:
+                hist = [{"date": d[5:].replace("-", "/"), "y3m": d3m.get(d), "y2": d2[d], "y10": d10[d]} for d in dates]
+                ld, pd_ = dates[-1], (dates[-2] if len(dates) > 1 else dates[-1])
+                y10, y2, y3m, p10 = d10[ld], d2[ld], d3m.get(ld), d10[pd_]
+                tr = {
+                    "date": ld, "y3m": y3m, "y2": y2, "y10": y10, "y30": None,
+                    "y10_bps": round((y10 - p10) * 100, 1),
+                    "spread_10_2": round(y10 - y2, 2),
+                    "spread_10_3m": round(y10 - y3m, 2) if y3m is not None else None,
                 }
-                result["ok"] = True
-                break
+                return {"treasury_hist": hist, "yield_curves": {}, "treasury": tr}
         except Exception:
             pass
+        return {}
 
-    for k, url in [("effr", "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/2.json"), ("sofr", "https://markets.newyorkfed.org/api/rates/secured/sofr/last/2.json")]:
+    def _get_rates() -> dict[str, Any]:
+        rates: dict[str, Any] = {}
+        for k, url in [("effr", "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/2.json"), ("sofr", "https://markets.newyorkfed.org/api/rates/secured/sofr/last/2.json")]:
+            try:
+                d = json.loads(_http_get(url, timeout=6).decode("utf-8"))
+                if d.get("refRates"):
+                    rates[k] = d["refRates"][0].get("percentRate")
+            except Exception:
+                pass
+        if "effr" not in rates:
+            try:
+                pts = _fetch_fred_csv("EFFR", f"{yr_now}-01-01", timeout=6)
+                if pts:
+                    rates["effr"] = pts[-1][1]
+            except Exception:
+                pass
+        return rates
+
+    def _get_fiscal() -> dict[str, Any]:
+        fis: dict[str, Any] = {}
         try:
-            d = json.loads(_http_get(url, timeout=8).decode("utf-8"))
-            if d.get("refRates"):
-                result["rates"][k] = d["refRates"][0].get("percentRate")
+            rows = json.loads(_http_get("https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=60", timeout=7).decode("utf-8")).get("data", [])
+            if rows:
+                ser = [(r["record_date"][5:].replace("-", "/"), round(float(r["tot_pub_debt_out_amt"]) / 1e12, 2)) for r in reversed(rows) if _to_float(r.get("tot_pub_debt_out_amt"))]
+                if ser:
+                    fis["debt_hist_t"], fis["debt_t"], fis["debt_date"] = ser, ser[-1][1], rows[0]["record_date"]
+        except Exception:
+            pass
+        try:
+            rows = json.loads(_http_get("https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates?filter=security_desc:eq:Total%20Interest-bearing%20Debt&sort=-record_date&page[size]=18", timeout=7).decode("utf-8")).get("data", [])
+            if rows:
+                ser = [(r["record_date"][2:7].replace("-", "/"), round(float(r["avg_interest_rate_amt"]), 2)) for r in reversed(rows) if _to_float(r.get("avg_interest_rate_amt"))]
+                if ser:
+                    fis["avg_rate_hist"], fis["avg_rate"] = ser, ser[-1][1]
+        except Exception:
+            pass
+        return fis
+
+    fred_specs = [] if rates_only else [
+        ("CPIAUCSL", f"{yr_now - 3}-01-01"),
+        ("CPILFESL", f"{yr_now - 3}-01-01"),
+        ("PPIFIS", f"{yr_now - 3}-01-01"),
+        ("CES0500000003", f"{yr_now - 3}-01-01"),
+        ("UNRATE", f"{yr_now - 2}-01-01"),
+        ("CIVPART", f"{yr_now - 2}-01-01"),
+        ("PAYEMS", f"{yr_now - 2}-01-01"),
+        ("JTSJOL", f"{yr_now - 2}-01-01"),
+        ("PCEPILFE", f"{yr_now - 3}-01-01"),
+        ("A191RL1Q225SBEA", f"{yr_now - 4}-01-01"),
+        ("DPCERL1Q225SBEA", f"{yr_now - 4}-01-01"),
+        ("PSAVERT", f"{yr_now - 2}-01-01"),
+    ]
+
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        f_tr = ex.submit(_get_treasury)
+        f_rt = ex.submit(_get_rates)
+        f_fi = ex.submit(_get_fiscal) if not rates_only else None
+        f_fred = {sid: ex.submit(_fetch_fred_csv, sid, cosd, 8) for sid, cosd in fred_specs}
+
+        try:
+            tr_d = f_tr.result(10)
+            if tr_d:
+                result.update(tr_d)
                 result["ok"] = True
         except Exception:
             pass
-
-    if rates_only:
-        return result
-
-    try:
-        sids = ["CUSR0000SA0", "CUSR0000SA0L1E", "WPSFD4", "CES0500000003", "LNS14000000", "LNS11300000", "CES0000000001", "JTS000000000000000JOL"]
-        payload = json.dumps({"seriesid": sids, "startyear": str(yr_now - 2), "endyear": str(yr_now)}).encode("utf-8")
-        req = urllib.request.Request("https://api.bls.gov/publicAPI/v2/timeseries/data/", data=payload, headers={"Content-Type": "application/json", "User-Agent": HEADERS["User-Agent"]}, method="POST")
-        with urllib.request.urlopen(req, timeout=12, context=_ssl_context(True)) as resp:
-            bls = json.loads(resp.read().decode("utf-8"))
-        if bls.get("status") == "REQUEST_SUCCEEDED":
-            for s in bls.get("Results", {}).get("series", []):
-                sid = s["seriesID"]
-                pts_asc = list(reversed([(p["year"], p["period"][1:], v) for p in s.get("data", []) if p.get("period", "").startswith("M") and p.get("period") != "M13" and (v := _to_float(p.get("value"))) is not None]))
-                if not pts_asc:
-                    continue
-                by_ym = {f"{y}-{m}": v for y, m, v in pts_asc}
-                yoy_s = [(f"{y[2:]}/{m}", round((v / py - 1.0) * 100.0, 2)) for y, m, v in pts_asc if (py := by_ym.get(f"{int(y) - 1}-{m}"))][-18:]
-                if sid == "CUSR0000SA0":
-                    result["bls_hist"]["cpi_yoy"] = yoy_s
-                    if yoy_s:
-                        result["bls"]["cpi"] = {"ym": yoy_s[-1][0], "yoy": yoy_s[-1][1]}
-                elif sid == "CUSR0000SA0L1E":
-                    result["bls_hist"]["core_cpi_yoy"] = yoy_s
-                    if yoy_s:
-                        result["bls"]["core_cpi"] = {"ym": yoy_s[-1][0], "yoy": yoy_s[-1][1]}
-                elif sid == "WPSFD4":
-                    result["bls_hist"]["ppi_yoy"] = yoy_s
-                    if yoy_s:
-                        result["bls"]["ppi"] = {"ym": yoy_s[-1][0], "yoy": yoy_s[-1][1]}
-                elif sid == "CES0500000003":
-                    result["bls_hist"]["wage_yoy"] = yoy_s
-                    if yoy_s:
-                        result["bls"]["wage"] = {"ym": yoy_s[-1][0], "yoy": yoy_s[-1][1], "hr": pts_asc[-1][2]}
-                elif sid == "LNS14000000":
-                    ser = [(f"{y[2:]}/{m}", v) for y, m, v in pts_asc[-18:]]
-                    result["bls_hist"]["unemp"], result["bls"]["unemp"] = ser, {"ym": ser[-1][0], "val": ser[-1][1]}
-                elif sid == "LNS11300000":
-                    ser = [(f"{y[2:]}/{m}", v) for y, m, v in pts_asc[-18:]]
-                    result["bls_hist"]["lfpr"], result["bls"]["lfpr"] = ser, {"ym": ser[-1][0], "val": ser[-1][1]}
-                elif sid == "CES0000000001":
-                    diffs = [(f"{pts_asc[i][0][2:]}/{pts_asc[i][1]}", round(pts_asc[i][2] - pts_asc[i - 1][2], 0)) for i in range(1, len(pts_asc))][-18:]
-                    result["bls_hist"]["nonfarm_k"] = diffs
-                    if diffs:
-                        result["bls"]["nonfarm_k"] = {"ym": diffs[-1][0], "diff": diffs[-1][1]}
-                elif sid == "JTS000000000000000JOL":
-                    ser = [(f"{y[2:]}/{m}", round(v / 1000.0, 2)) for y, m, v in pts_asc[-18:]]
-                    result["bls_hist"]["jolts_m"], result["bls"]["jolts_m"] = ser, {"ym": ser[-1][0], "val": ser[-1][1]}
-            result["ok"] = True
-    except Exception:
-        pass
-
-    for key, path in [("gdp", "BEA/NIPA-T10101/A191RL-Q"), ("consumption", "BEA/NIPA-T10101/DPCERL-Q"), ("saving_rate", "BEA/NIPA-T20600/A072RC-M"), ("core_pce_idx", "BEA/NIPA-T20804/DPCCRG-M")]:
         try:
-            d = json.loads(_http_get(f"https://api.db.nomics.world/v22/series/{path}?observations=1", timeout=8).decode("utf-8"))
-            doc = d["series"]["docs"][0]
-            pairs = [(p, float(v)) for p, v in zip(doc["period"], doc["value"]) if isinstance(v, (int, float))]
-            if not pairs:
-                continue
-            if key == "core_pce_idx":
-                by_ym = dict(pairs)
-                yoy_ser = [(f"{ym[2:4]}/{ym[5:]}", round((val / py - 1.0) * 100.0, 2)) for ym, val in pairs if len(ym) == 7 and (py := by_ym.get(f"{int(ym[:4]) - 1}{ym[4:]}"))][-18:]
-                result["bea_hist"]["core_pce_yoy"] = yoy_ser
-                if yoy_ser:
-                    result["bea"]["core_pce"] = {"ym": yoy_ser[-1][0], "yoy": yoy_ser[-1][1]}
-            elif key == "saving_rate":
-                ser = [(f"{p[2:4]}/{p[5:]}", round(v, 1)) for p, v in pairs[-18:]]
-                result["bea_hist"]["saving_rate"], result["bea"]["saving_rate"] = ser, {"ym": ser[-1][0], "val": ser[-1][1]}
-            else:
-                ser = [(p[2:], round(v, 1)) for p, v in pairs[-12:]]
-                result["bea_hist"][key], result["bea"][key] = ser, {"period": pairs[-1][0], "val": round(pairs[-1][1], 1)}
-            result["ok"] = True
+            rt_d = f_rt.result(10)
+            if rt_d:
+                result["rates"].update(rt_d)
+                result["ok"] = True
         except Exception:
             pass
+        if rates_only:
+            return result
+        if f_fi:
+            try:
+                fi_d = f_fi.result(10)
+                if fi_d:
+                    result["fiscal"].update(fi_d)
+                    result["ok"] = True
+            except Exception:
+                pass
 
-    try:
-        rows = json.loads(_http_get("https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=60", timeout=8).decode("utf-8")).get("data", [])
-        if rows:
-            ser = [(r["record_date"][5:].replace("-", "/"), round(float(r["tot_pub_debt_out_amt"]) / 1e12, 2)) for r in reversed(rows) if _to_float(r.get("tot_pub_debt_out_amt"))]
-            result["fiscal"]["debt_hist_t"], result["fiscal"]["debt_t"], result["fiscal"]["debt_date"] = ser, ser[-1][1], rows[0]["record_date"]
-    except Exception:
-        pass
-    try:
-        rows = json.loads(_http_get("https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates?filter=security_desc:eq:Total%20Interest-bearing%20Debt&sort=-record_date&page[size]=18", timeout=8).decode("utf-8")).get("data", [])
-        if rows:
-            ser = [(r["record_date"][2:7].replace("-", "/"), round(float(r["avg_interest_rate_amt"]), 2)) for r in reversed(rows) if _to_float(r.get("avg_interest_rate_amt"))]
-            result["fiscal"]["avg_rate_hist"], result["fiscal"]["avg_rate"] = ser, ser[-1][1]
-    except Exception:
-        pass
+        fred_data: dict[str, list[tuple[str, float]]] = {}
+        for sid, fut in f_fred.items():
+            try:
+                pts = fut.result(10)
+                if pts:
+                    fred_data[sid] = pts
+            except Exception:
+                pass
+
+    def _yoy_from_monthly(pts: list[tuple[str, float]]) -> list[tuple[str, float]]:
+        by_ym = {d[:7]: v for d, v in pts}
+        out = []
+        for d, v in pts:
+            ym = d[:7]
+            py = by_ym.get(f"{int(ym[:4]) - 1}{ym[4:]}")
+            if py:
+                out.append((f"{ym[2:4]}/{ym[5:7]}", round((v / py - 1.0) * 100.0, 2)))
+        return out[-18:]
+
+    def _q_lbl(d: str) -> str:
+        q = (int(d[5:7]) - 1) // 3 + 1
+        return f"{d[2:4]}Q{q}"
+
+    if pts := fred_data.get("CPIAUCSL"):
+        if ser := _yoy_from_monthly(pts):
+            result["bls_hist"]["cpi_yoy"], result["bls"]["cpi"], result["ok"] = ser, {"ym": ser[-1][0], "yoy": ser[-1][1]}, True
+    if pts := fred_data.get("CPILFESL"):
+        if ser := _yoy_from_monthly(pts):
+            result["bls_hist"]["core_cpi_yoy"], result["bls"]["core_cpi"], result["ok"] = ser, {"ym": ser[-1][0], "yoy": ser[-1][1]}, True
+    if pts := fred_data.get("PPIFIS"):
+        if ser := _yoy_from_monthly(pts):
+            result["bls_hist"]["ppi_yoy"], result["bls"]["ppi"], result["ok"] = ser, {"ym": ser[-1][0], "yoy": ser[-1][1]}, True
+    if pts := fred_data.get("CES0500000003"):
+        if ser := _yoy_from_monthly(pts):
+            result["bls_hist"]["wage_yoy"], result["bls"]["wage"], result["ok"] = ser, {"ym": ser[-1][0], "yoy": ser[-1][1], "hr": pts[-1][1]}, True
+    if pts := fred_data.get("UNRATE"):
+        ser = [(f"{d[2:4]}/{d[5:7]}", v) for d, v in pts[-18:]]
+        result["bls_hist"]["unemp"], result["bls"]["unemp"], result["ok"] = ser, {"ym": ser[-1][0], "val": ser[-1][1]}, True
+    if pts := fred_data.get("CIVPART"):
+        ser = [(f"{d[2:4]}/{d[5:7]}", v) for d, v in pts[-18:]]
+        result["bls_hist"]["lfpr"], result["bls"]["lfpr"], result["ok"] = ser, {"ym": ser[-1][0], "val": ser[-1][1]}, True
+    if pts := fred_data.get("PAYEMS"):
+        diffs = [(f"{pts[i][0][2:4]}/{pts[i][0][5:7]}", round(pts[i][1] - pts[i - 1][1], 0)) for i in range(1, len(pts))][-18:]
+        if diffs:
+            result["bls_hist"]["nonfarm_k"], result["bls"]["nonfarm_k"], result["ok"] = diffs, {"ym": diffs[-1][0], "diff": diffs[-1][1]}, True
+    if pts := fred_data.get("JTSJOL"):
+        ser = [(f"{d[2:4]}/{d[5:7]}", round(v / 1000.0, 2)) for d, v in pts[-18:]]
+        result["bls_hist"]["jolts_m"], result["bls"]["jolts_m"], result["ok"] = ser, {"ym": ser[-1][0], "val": ser[-1][1]}, True
+    if pts := fred_data.get("PCEPILFE"):
+        if ser := _yoy_from_monthly(pts):
+            result["bea_hist"]["core_pce_yoy"], result["bea"]["core_pce"], result["ok"] = ser, {"ym": ser[-1][0], "yoy": ser[-1][1]}, True
+    if pts := fred_data.get("A191RL1Q225SBEA"):
+        ser = [(_q_lbl(d), round(v, 1)) for d, v in pts[-12:]]
+        result["bea_hist"]["gdp"], result["bea"]["gdp"], result["ok"] = ser, {"period": f"{pts[-1][0][:4]}-Q{(int(pts[-1][0][5:7])-1)//3+1}", "val": ser[-1][1]}, True
+    if pts := fred_data.get("DPCERL1Q225SBEA"):
+        ser = [(_q_lbl(d), round(v, 1)) for d, v in pts[-12:]]
+        result["bea_hist"]["consumption"], result["bea"]["consumption"], result["ok"] = ser, {"period": f"{pts[-1][0][:4]}-Q{(int(pts[-1][0][5:7])-1)//3+1}", "val": ser[-1][1]}, True
+    if pts := fred_data.get("PSAVERT"):
+        ser = [(f"{d[2:4]}/{d[5:7]}", round(v, 1)) for d, v in pts[-18:]]
+        result["bea_hist"]["saving_rate"], result["bea"]["saving_rate"], result["ok"] = ser, {"ym": ser[-1][0], "val": ser[-1][1]}, True
     return result
 
 
