@@ -1,9 +1,5 @@
 {
   "sent_news": {
-    "荷姆茲海峽恢復正常通航成最不可能情境美國武力攔截": 1795907412,
-    "https://news.cnyes.com/news/id/6674588": 1795907412,
-    "緬甸軍方3起空襲至少30死婚禮場地市場遇襲": 1795908508,
-    "https://www.cna.com.tw/news/aopl/202611290018.aspx": 1795908508,
     "美國2年多來最大宗銀行倒閉案聯合富達銀行遭接管": 1795947543,
     "https://www.cna.com.tw/news/aopl/202611290123.aspx": 1795947543,
     "美國驚爆2年來最大銀行倒閉案近2000億資產遭接": 1795947543,
@@ -11,5 +7,10 @@
     "川普發文rtschoenlawiraniancu": 1795988062,
     "https://www.trumpstruth.org/statuses/43774": 1795988062
   },
-  "sent_shocks": {}
+  "sent_shocks": {
+    "^TWII": {
+      "ts": 1796003556,
+      "pct": 2.87
+    }
+  }
 }
