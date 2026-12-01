@@ -1,7 +1,5 @@
 {
   "sent_news": {
-    "快訊阿拉斯加規模74強震發布海嘯警報": 1796014622,
-    "https://news.google.com/rss/articles/CBMimgJBVV95cUxOZjhQZXI4WFpxVW1NZmdCeDRFOVh0SzZmQW5sdW52M2ttX2Fmd2ZrNklVUEMycWZCMWMyLUZNQWI4N3JrLTlXN2RaWmQyVlRDUTcxUGlJT2wzeVNDSDFSTzU3dEE1a1U2YkE0X3psWWp0N1o2d2xkd0lTMkhtY002aDZoMkdVUVI3SFpNT05Jc1J0UXJUNmRwR2lBZVVXTnBZRUNvc0ZTZGVHZmZ2eHBPUDNQdklVbTRXU0RReTQ0OERGVWdrR3FtZndOUGRPSFdvMms0YzRPamJCOHlMdTljU0h4M3pfaHZET3ppc0d3cGxaNTJFUm5WcldpNE9yTEhXM3BMeGEzek0ySXpoNTQ3N2ZNT1RDU3VtbVE?oc=5": 1796014622,
     "伊朗貨幣創史低最高國安官員警告美若再開戰伊朗將掀": 1796020828,
     "https://news.cnyes.com/news/id/6675417": 1796020828,
     "日本2029年導入長程飛彈運輸機變飛彈卡車": 1796020828,
@@ -19,7 +17,9 @@
     "歐洲自行車業寒冬未退德國175年老廠聲請破產美利": 1796074831,
     "https://news.cnyes.com/news/id/6676357": 1796074831,
     "川普產能過剩關稅恐再遇法律戰曾扳倒對等關稅的律師": 1796086343,
-    "https://news.cnyes.com/news/id/6676480": 1796086343
+    "https://news.cnyes.com/news/id/6676480": 1796086343,
+    "美國再現區域銀行倒閉59億美元資產銀行被接管": 1796102933,
+    "https://news.cnyes.com/news/id/6676410": 1796102933
   },
   "sent_shocks": {
     "^SOX": {
