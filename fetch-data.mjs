@@ -39,10 +39,24 @@ async function getJSON(url, tries = 4) {
 }
 
 function save() {
-  fs.writeFileSync(CACHE, JSON.stringify(cache));
   const rows = Object.keys(cache.days)
     .sort()
     .map((d) => ({ d, ...cache.days[d], ix: cache.taiex[d] ?? null }));
+  const rowsJson = JSON.stringify(rows);
+  let prevRowsJson = null;
+  if (fs.existsSync(OUT_JS)) {
+    try {
+      const prev = JSON.parse(
+        fs.readFileSync(OUT_JS, 'utf8').replace(/^window\.TWSE_DATA\s*=\s*/, '').replace(/;\s*$/, '')
+      );
+      prevRowsJson = JSON.stringify(prev.rows || []);
+    } catch {}
+  }
+  if (prevRowsJson === rowsJson) {
+    console.log('資料內容未變動，略過寫入 data.js / cache.json');
+    return;
+  }
+  fs.writeFileSync(CACHE, JSON.stringify(cache));
   const payload = { updated: new Date().toISOString(), rows };
   fs.writeFileSync(OUT_JS, 'window.TWSE_DATA = ' + JSON.stringify(payload) + ';\n');
 }
@@ -123,11 +137,15 @@ function parseTwseDay(json) {
 }
 
 const recentDays = [];
+const recentMissingIx = [];
 for (let i = 5; i >= 0; i--) {
   const d = new Date(today.getTime() - i * 86400e3);
   const wd = d.getUTCDay();
   const k = fmt(d);
-  if (wd !== 0 && wd !== 6 && !cache.days[k]) recentDays.push(k);
+  if (wd !== 0 && wd !== 6) {
+    if (!cache.days[k]) recentDays.push(k);
+    if (cache.taiex[k] == null) recentMissingIx.push(k);
+  }
 }
 if (recentDays.length) {
   console.log(`以 TWSE 官方 API 檢查最新交易日 (${recentDays.join(', ')})...`);
@@ -141,14 +159,19 @@ if (recentDays.length) {
       await sleep(1200);
     } catch {}
   }
-  try {
-    const ym = todayStr.slice(0, 7).replace('-', '');
-    const j = await getJSON(`https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST?date=${ym}01&response=json`, 2);
-    for (const row of j.data || []) {
-      const [y, mo, da] = row[0].split('/');
-      cache.taiex[`${+y + 1911}-${mo}-${da}`] = num(row[4]);
-    }
-  } catch {}
+}
+if (recentDays.length || recentMissingIx.length) {
+  const months = [...new Set([...recentDays, ...recentMissingIx].map((k) => k.slice(0, 7).replace('-', '')))];
+  for (const ym of months) {
+    try {
+      const j = await getJSON(`https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST?date=${ym}01&response=json`, 2);
+      for (const row of j.data || []) {
+        const [y, mo, da] = row[0].split('/');
+        cache.taiex[`${+y + 1911}-${mo}-${da}`] = num(row[4]);
+      }
+      await sleep(800);
+    } catch {}
+  }
 }
 
 save();
