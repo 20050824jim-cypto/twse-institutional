@@ -13,6 +13,10 @@ h2 { margin: 0; font-size: 16px; color: #fff; }
 .toggles { display: flex; gap: 14px; align-items: center; font-size: 14px; }
 .toggles label { cursor: pointer; user-select: none; }
 select { background: #161a23; color: #d1d4dc; border: 1px solid #2a2f3b; border-radius: 6px; padding: 5px 8px; }
+.refresh-btn { background: #161a23; color: #f0b90b; border: 1px solid #2a2f3b; border-radius: 6px; padding: 5px 11px; font-size: 13px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s, color .15s; white-space: nowrap; }
+.refresh-btn:hover:not(:disabled) { border-color: #f0b90b; background: rgba(240, 185, 11, 0.1); }
+.refresh-btn:disabled { opacity: 0.65; cursor: wait; }
+.refresh-btn.ok { color: #0ecb81; border-color: rgba(14, 203, 129, 0.5); }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .card.ix { cursor: default; }

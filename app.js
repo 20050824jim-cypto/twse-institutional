@@ -10,16 +10,27 @@
   }
 
   // ---- 資料整理 (億元) ----
-  const days = DATA.rows.map((r) => ({
+  const toDayRow = (r) => ({
     d: r.d,
-    fi: r.fi / 1e8,
-    it: r.it / 1e8,
-    dl: (r.ds + r.dh) / 1e8,
-    ds: r.ds / 1e8,
-    dh: r.dh / 1e8,
-    tot: r.tot / 1e8,
-    ix: r.ix,
-  }));
+    fi: (Number(r.fi) || 0) / 1e8,
+    it: (Number(r.it) || 0) / 1e8,
+    dl: ((Number(r.ds) || 0) + (Number(r.dh) || 0)) / 1e8,
+    ds: (Number(r.ds) || 0) / 1e8,
+    dh: (Number(r.dh) || 0) / 1e8,
+    tot: (Number(r.tot) || 0) / 1e8,
+    ix: r.ix != null ? Number(r.ix) : null,
+  });
+  const rawMap = new Map(DATA.rows.map((r) => [r.d, r]));
+  let days = [];
+  function rebuildDays() {
+    days = [...rawMap.keys()]
+      .sort()
+      .map((k) => toDayRow(rawMap.get(k)));
+  }
+  function updateRangeText() {
+    $('#updated').textContent = `資料區間 ${days[0].d} ~ ${days.at(-1).d}（共 ${days.length} 個交易日）`;
+  }
+  rebuildDays();
 
   function weekKey(d) {
     const dt = new Date(d + 'T00:00:00Z');
@@ -59,7 +70,7 @@
   const f2 = (v) => (v > 0 ? '+' : '') + v.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const colorOf = (v) => (v > 0 ? colors().buy : v < 0 ? colors().sell : '#9aa0ad');
 
-  $('#updated').textContent = `資料區間 ${days[0].d} ~ ${days.at(-1).d}（共 ${days.length} 個交易日）`;
+  updateRangeText();
 
   // ---- 統計卡片 ----
   function renderCards() {
@@ -531,6 +542,127 @@
     if (e.key === 'Escape' && isFs) applyFs(false);
   });
 
+  // ---- 自動同步最新盤後數據（免手動 F5；GitHub 靜態檔 + Vercel /api/latest 雙層即時補齊） ----
+  const btnRefresh = $('#btnRefresh');
+  let syncing = false;
+  let lastSyncAt = 0;
+
+  function mergeRawRows(rawRows, updatedIso) {
+    if (!Array.isArray(rawRows) || !rawRows.length) return false;
+    let changed = false;
+    for (const r of rawRows) {
+      if (!r || !r.d) continue;
+      const prev = rawMap.get(r.d);
+      if (
+        !prev ||
+        prev.fi !== r.fi ||
+        prev.it !== r.it ||
+        prev.ds !== r.ds ||
+        prev.dh !== r.dh ||
+        prev.tot !== r.tot ||
+        (r.ix != null && prev.ix !== r.ix)
+      ) {
+        rawMap.set(r.d, { ...prev, ...r, ix: r.ix ?? prev?.ix ?? null });
+        changed = true;
+      }
+    }
+    if (updatedIso && (!DATA.updated || updatedIso > DATA.updated)) {
+      DATA.updated = updatedIso;
+    }
+    if (changed) {
+      const prevLast = days.at(-1)?.d;
+      rebuildDays();
+      updateRangeText();
+      renderCards();
+      const addedNewDay = days.at(-1)?.d !== prevLast;
+      renderChart(!addedNewDay);
+      syncAxisUi();
+    }
+    return changed;
+  }
+
+  function twClock() {
+    const now = new Date(Date.now() + 8 * 3600e3);
+    return {
+      date: now.toISOString().slice(0, 10),
+      wd: now.getUTCDay(),
+      mins: now.getUTCHours() * 60 + now.getUTCMinutes(),
+    };
+  }
+
+  async function syncLatestData({ manual = false } = {}) {
+    if (syncing || location.protocol === 'file:') return;
+    syncing = true;
+    lastSyncAt = Date.now();
+    if (btnRefresh && manual) {
+      btnRefresh.disabled = true;
+      btnRefresh.classList.remove('ok');
+      btnRefresh.textContent = '↻ 同步中...';
+    }
+    let anyUpdated = false;
+    try {
+      // 1. 先抓取最新 data/data.js（穿透瀏覽器快取，適用於 Vercel 與 GitHub Pages）
+      try {
+        const res = await fetch(`data/data.js?t=${Date.now()}`, { cache: 'no-store' });
+        if (res.ok) {
+          const txt = await res.text();
+          const parsed = JSON.parse(txt.replace(/^window\.TWSE_DATA\s*=\s*/, '').replace(/;\s*$/, ''));
+          if (mergeRawRows(parsed.rows, parsed.updated)) anyUpdated = true;
+        }
+      } catch {}
+
+      // 2. 若已過台股盤後公布時段且靜態檔尚未含今日資料（或使用者手動點擊更新），即時呼叫 Vercel /api/latest
+      const tw = twClock();
+      const latest = days.at(-1);
+      const isPostCloseWeekday = tw.wd >= 1 && tw.wd <= 5 && tw.mins >= 14 * 60 + 30;
+      const needsLive = manual || (isPostCloseWeekday && (!latest || latest.d < tw.date || latest.ix == null));
+      if (needsLive) {
+        const sinceBase = latest ? new Date(latest.d + 'T00:00:00Z') : new Date();
+        sinceBase.setUTCDate(sinceBase.getUTCDate() - 5);
+        const since = sinceBase.toISOString().slice(0, 10);
+        try {
+          const res = await fetch(`/api/latest?since=${since}${manual ? '&force=1' : ''}`, { cache: 'no-store' });
+          if (res.ok) {
+            const json = await res.json();
+            if (mergeRawRows(json.rows, json.updated)) anyUpdated = true;
+          }
+        } catch {}
+      }
+
+      if (btnRefresh && (manual || anyUpdated)) {
+        btnRefresh.classList.add('ok');
+        btnRefresh.textContent = `✓ 已同步 ${days.at(-1).d}`;
+        setTimeout(() => {
+          btnRefresh.classList.remove('ok');
+          btnRefresh.textContent = '↻ 更新數據';
+        }, 3500);
+      }
+    } finally {
+      if (btnRefresh) btnRefresh.disabled = false;
+      syncing = false;
+    }
+  }
+
+  if (btnRefresh) btnRefresh.onclick = () => syncLatestData({ manual: true });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - lastSyncAt > 120e3) {
+      syncLatestData({ manual: false });
+    }
+  });
+  setInterval(() => {
+    const tw = twClock();
+    if (
+      !document.hidden &&
+      tw.wd >= 1 &&
+      tw.wd <= 5 &&
+      tw.mins >= 14 * 60 + 30 &&
+      tw.mins <= 20 * 60 + 30 &&
+      days.at(-1)?.d < tw.date
+    ) {
+      syncLatestData({ manual: false });
+    }
+  }, 5 * 60e3);
+
   // 初始化
   $('#optIndex').checked = state.index;
   $('#optCum').checked = state.cum;
@@ -541,4 +673,5 @@
   renderCards();
   renderChart(false);
   syncAxisUi();
+  setTimeout(() => syncLatestData({ manual: false }), 1200);
 })();
