@@ -119,6 +119,7 @@ jobs:
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
           python3 daily-report/bot.py \
             --mode alert \
@@ -202,11 +203,12 @@ jobs:
           SHA=$(git rev-parse HEAD)
           echo "base_url=https://raw.githubusercontent.com/${{ github.repository }}/${SHA}/daily-report/charts" >> $GITHUB_OUTPUT
 
-      - name: Push edition text, chart(s) & fresh cards to LINE
+      - name: Push edition text, chart(s) & fresh cards to LINE & Discord
         if: steps.mode.outputs.report_mode != 'alert'
         env:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
           python3 daily-report/bot.py \
             --send-payload \
