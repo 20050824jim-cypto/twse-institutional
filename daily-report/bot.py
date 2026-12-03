@@ -2650,6 +2650,170 @@ def push_line_messages(messages: list[dict[str, Any]]) -> bool:
         return False
 
 
+_DISCORD_CHART_TITLES: dict[str, str] = {
+    "market_trend.png": "📊 資金與避險情緒趨勢",
+    "macro_radar.png": "🌐 台美總經雷達",
+    "us_daily_focus.png": "🇺🇸 美國總經專題與近7日財經行事曆",
+    "afternoon_funds.png": "🌇 台股盤後資金流向",
+    "evening_us_pulse.png": "🌙 美股盤前總經脈動",
+}
+
+
+def _extract_flex_lines(node: Any, out: list[str]) -> None:
+    if isinstance(node, list):
+        for item in node:
+            _extract_flex_lines(item, out)
+        return
+    if not isinstance(node, dict):
+        return
+    t = node.get("type")
+    if t == "box":
+        act = node.get("action") or {}
+        if act.get("type") == "uri" and act.get("uri"):
+            sub: list[str] = []
+            _extract_flex_lines(node.get("contents", []), sub)
+            uri = str(act["uri"]).strip()
+            if sub:
+                headline = sub[-1].replace("[", "「").replace("]", "」")
+                if len(sub) >= 2:
+                    meta = " · ".join(sub[:-1])
+                    out.append(f"• **【{meta}】** [{headline}]({uri})")
+                else:
+                    out.append(f"• [{headline}]({uri})")
+            return
+    if t == "text":
+        txt = str(node.get("text", "")).strip()
+        if not txt:
+            return
+        act = node.get("action") or {}
+        uri = act.get("uri", "") if act.get("type") == "uri" else ""
+        if uri:
+            safe_txt = txt.replace("[", "「").replace("]", "」")
+            out.append(f"[{safe_txt}]({uri})")
+        else:
+            out.append(txt)
+        return
+    if t == "button":
+        act = node.get("action") or {}
+        if act.get("type") == "uri" and act.get("uri"):
+            lbl = (act.get("label") or "查看來源").replace("[", "「").replace("]", "」")
+            out.append(f"🔗 [{lbl}]({act['uri']})")
+        return
+    for key in ("contents", "header", "body", "footer"):
+        if key in node:
+            _extract_flex_lines(node[key], out)
+
+
+def _post_discord_webhook(webhook_url: str, payload: dict[str, Any]) -> bool:
+    req = urllib.request.Request(
+        webhook_url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0 (compatible; MacroReportBot/1.0)",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            print(f"[Discord] 推播成功（HTTP {resp.status}）")
+            return True
+    except urllib.error.HTTPError as exc:
+        print(f"[Discord] 推播失敗（HTTP {exc.code}）：{exc.read().decode('utf-8', errors='ignore')}")
+        return False
+    except Exception as exc:
+        print(f"[Discord] 推播例外：{exc}")
+        return False
+
+
+def push_discord_messages(messages: list[dict[str, Any]]) -> bool:
+    webhook_url = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        return False
+
+    ok = True
+    # 1. Text first (respects user preference: concise text before charts)
+    for m in messages:
+        if m.get("type") == "text":
+            txt = str(m.get("text", "")).strip()
+            while txt:
+                chunk = txt[:1900]
+                if len(txt) > 1900 and "\n" in chunk:
+                    chunk = chunk.rsplit("\n", 1)[0]
+                ok = _post_discord_webhook(webhook_url, {"content": chunk}) and ok
+                txt = txt[len(chunk):].lstrip("\n")
+
+    # 2. Chart images as clean embeds
+    chart_embeds: list[dict[str, Any]] = []
+    for m in messages:
+        if m.get("type") == "image":
+            img_url = str(m.get("originalContentUrl", "")).strip()
+            if not img_url:
+                continue
+            fname = img_url.split("?")[0].rsplit("/", 1)[-1]
+            chart_embeds.append({
+                "title": _DISCORD_CHART_TITLES.get(fname, "📈 宏觀圖表"),
+                "color": 0x1E40AF,
+                "image": {"url": img_url},
+            })
+    if chart_embeds:
+        ok = _post_discord_webhook(webhook_url, {"embeds": chart_embeds[:10]}) and ok
+
+    # 3. Flex cards (daily carousel or 24/7 breaking alert bubble) as embeds
+    flex_embeds: list[dict[str, Any]] = []
+    for m in messages:
+        if m.get("type") != "flex":
+            continue
+        contents = m.get("contents") or {}
+        bubbles = contents.get("contents", []) if contents.get("type") == "carousel" else [contents]
+        is_alert = contents.get("type") == "bubble"
+        for b in bubbles:
+            if not isinstance(b, dict):
+                continue
+            hdr_lines: list[str] = []
+            _extract_flex_lines(b.get("header"), hdr_lines)
+            body_lines: list[str] = []
+            _extract_flex_lines(b.get("body"), body_lines)
+            title = (hdr_lines[0] if hdr_lines else m.get("altText", "宏觀重點"))[:240]
+            subtitle = " ｜ ".join(hdr_lines[1:]) if len(hdr_lines) > 1 else ""
+            desc_parts = ([f"*{subtitle}*"] if subtitle else []) + body_lines
+            # Truncate cleanly on line boundary so Markdown links never get cut mid-URL
+            acc: list[str] = []
+            total = 0
+            for ln in desc_parts:
+                if total + len(ln) + 1 > 3800:
+                    break
+                acc.append(ln)
+                total += len(ln) + 1
+            desc = "\n".join(acc).strip()
+            if desc:
+                flex_embeds.append({
+                    "title": title,
+                    "description": desc,
+                    "color": 0xDC2626 if is_alert else 0x0F766E,
+                })
+    if flex_embeds:
+        # Respect Discord's 6000-char total embed limit per webhook request
+        batch: list[dict[str, Any]] = []
+        batch_len = 0
+        for emb in flex_embeds:
+            elen = len(emb.get("title", "")) + len(emb.get("description", ""))
+            if batch and (len(batch) >= 10 or batch_len + elen > 5400):
+                ok = _post_discord_webhook(webhook_url, {"embeds": batch}) and ok
+                batch, batch_len = [], 0
+            batch.append(emb)
+            batch_len += elen
+        if batch:
+            ok = _post_discord_webhook(webhook_url, {"embeds": batch}) and ok
+    return ok
+
+
+def _push_all_channels(messages: list[dict[str, Any]]) -> bool:
+    line_ok = push_line_messages(messages)
+    discord_ok = push_discord_messages(messages)
+    return line_ok or discord_ok
+
+
 EDITION_CHARTS: dict[str, tuple[str, ...]] = {
     "morning": ("market_trend.png", "macro_radar.png", "us_daily_focus.png"),
     "afternoon": ("afternoon_funds.png",),
@@ -2687,7 +2851,7 @@ def main() -> None:
             text_msgs = [m for m in msgs if m.get("type") == "text"]
             flex_msgs = [m for m in msgs if m.get("type") == "flex"]
             msgs = (text_msgs + img_msgs + flex_msgs)[:5]
-        if not push_line_messages(msgs):
+        if not _push_all_channels(msgs):
             raise SystemExit(1)
         return
 
@@ -2702,7 +2866,7 @@ def main() -> None:
             Path(args.payload_file).write_text(json.dumps(msgs, ensure_ascii=False, indent=2), encoding="utf-8")
             print(f"[Alert] 偵測到突發事件，已輸出 payload 至 {args.payload_file}")
             return
-        if not push_line_messages(msgs):
+        if not _push_all_channels(msgs):
             raise SystemExit(1)
         if state_path:
             state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2755,7 +2919,7 @@ def main() -> None:
         Path(args.payload_file).write_text(json.dumps(msgs, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"[OK] [{args.edition}] 已生成：文字速讀 → {len(chart_files)} 張圖表 → 互動卡（本批記錄 {len(sent_batch)} 則防重複指紋）")
         return
-    if not push_line_messages(msgs):
+    if not _push_all_channels(msgs):
         raise SystemExit(1)
 
 
