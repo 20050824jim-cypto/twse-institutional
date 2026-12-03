@@ -9,7 +9,18 @@
     "俄專家助伊朗發展洲際彈道飛彈技術未來射程恐及美歐": 1796273270,
     "https://www.cna.com.tw/news/aopl/202612030050.aspx": 1796273270,
     "巴拉圭數位銀行倒閉案擴大調查前第一夫人遭控洗錢": 1796292865,
-    "https://www.cna.com.tw/news/aopl/202612030187.aspx": 1796292865
+    "https://www.cna.com.tw/news/aopl/202612030187.aspx": 1796292865,
+    "川普發文thenobelprizeheadhas": 1796302287,
+    "https://www.trumpstruth.org/statuses/43797": 1796302287
   },
-  "sent_shocks": {}
+  "sent_shocks": {
+    "GC=F": {
+      "ts": 1796302287,
+      "pct": 2.83
+    },
+    "^VIX": {
+      "ts": 1796302287,
+      "pct": 17.74
+    }
+  }
 }
