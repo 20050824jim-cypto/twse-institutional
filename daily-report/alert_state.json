@@ -1,24 +1,20 @@
 {
   "sent_news": {
-    "川普發文chinaisspendingover4": 1796241395,
-    "https://www.trumpstruth.org/statuses/43794": 1796241395,
-    "能源盤後荷姆茲海峽油輪再遭水雷攻擊原油連漲兩日唯": 1796248669,
-    "https://news.cnyes.com/news/id/6678661": 1796248669,
     "俄專家助伊朗發展洲際彈道飛彈技術未來射程恐及美歐": 1796273270,
     "https://www.cna.com.tw/news/aopl/202612030050.aspx": 1796273270,
     "巴拉圭數位銀行倒閉案擴大調查前第一夫人遭控洗錢": 1796292865,
     "https://www.cna.com.tw/news/aopl/202612030187.aspx": 1796292865,
     "川普發文thenobelprizeheadhas": 1796302287,
-    "https://www.trumpstruth.org/statuses/43797": 1796302287
+    "https://www.trumpstruth.org/statuses/43797": 1796302287,
+    "傳黃仁勳曾擁美國高階安全許可可接觸國家核武機密": 1796355670,
+    "https://www.cna.com.tw/news/aopl/202612040053.aspx": 1796355670,
+    "基輔連3天遭空襲至少8死俄為對話紀錄召見英法大使": 1796355670,
+    "https://www.cna.com.tw/news/aopl/202612040049.aspx": 1796355670
   },
   "sent_shocks": {
     "GC=F": {
       "ts": 1796325907,
       "pct": 2.88
-    },
-    "^VIX": {
-      "ts": 1796302287,
-      "pct": 17.74
     },
     "^SOX": {
       "ts": 1796319285,
