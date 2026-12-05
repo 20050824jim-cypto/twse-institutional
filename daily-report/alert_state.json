@@ -9,24 +9,9 @@
     "中國軍事能力變革路透陸10月嘗試從軌道衛星發射武": 1796443189,
     "https://news.google.com/rss/articles/CBMiUEFVX3lxTFBBMDJMd3NqVjE0Y3VydXBXd0dPd1B6bmZlTWRUaFY0aXNtOVBCUnRzaTRPamY3V2NNdV9RWTdQZUtUQkl4R0tOZXpfV0VhQW1F0gFWQVVfeXFMTjA2MGhST1dkbkE3bzdoRm54TW1iaXBJSlc4aVF3NjRhUnVhaGRmSzE4NFl4SGlGQnh5eTN0NEVrdkdKU3c4RXhHZlpkVnl0Ui1zNXdmOHc?oc=5": 1796443189,
     "影美軍f16戰機墜毀網傳畫面疑似遭伊朗飛彈擊落川": 1796450349,
-    "https://news.google.com/rss/articles/CBMiU0FVX3lxTE9aaEVxbGdCSGoxRGdzbmNJdlk4WC0yMXFYTnRUcW56SGlCZUZJOXdsNGo0TVdTcGdUQUMzNHlEX2hSNkV6aU5RRkR4QzJUWFVpdExj0gFYQVVfeXFMTWFXZzdfek0zUFNiLWFPTXVMVnhtZ0pGYTNxUlloSmNLM2lrWGlFRm9ERlJWMktOSExRVmFsVDkwbGpRTGZibGZqbGRBWjhfVnNETi1sZDFaRw?oc=5": 1796450349
+    "https://news.google.com/rss/articles/CBMiU0FVX3lxTE9aaEVxbGdCSGoxRGdzbmNJdlk4WC0yMXFYTnRUcW56SGlCZUZJOXdsNGo0TVdTcGdUQUMzNHlEX2hSNkV6aU5RRkR4QzJUWFVpdExj0gFYQVVfeXFMTWFXZzdfek0zUFNiLWFPTXVMVnhtZ0pGYTNxUlloSmNLM2lrWGlFRm9ERlJWMktOSExRVmFsVDkwbGpRTGZibGZqbGRBWjhfVnNETi1sZDFaRw?oc=5": 1796450349,
+    "南太平洋規模61極淺層地震震源深度僅10公里": 1796466554,
+    "https://news.google.com/rss/articles/CBMiU0FVX3lxTE1WY3NhLWZXcFBkdktCRzAzM0lPT3NiY0lGWHRldmJRRHdNVnZlQXlaMnI1Z3FyRWtSMmdPZUcza3drS0lKUmtrT1lvbnVnT05fVEdV?oc=5": 1796466554
   },
-  "sent_shocks": {
-    "^SOX": {
-      "ts": 1796423268,
-      "pct": -6.4
-    },
-    "TSM": {
-      "ts": 1796423268,
-      "pct": -4.69
-    },
-    "^NDX": {
-      "ts": 1796415206,
-      "pct": -2.56
-    },
-    "^VIX": {
-      "ts": 1796419491,
-      "pct": 18.26
-    }
-  }
+  "sent_shocks": {}
 }
