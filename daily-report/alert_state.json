@@ -7,5 +7,10 @@
     "川普發文iranstopsecurityoffi": 1796593647,
     "https://www.trumpstruth.org/statuses/43862": 1796593647
   },
-  "sent_shocks": {}
+  "sent_shocks": {
+    "^TWII": {
+      "ts": 1796611168,
+      "pct": -3.2
+    }
+  }
 }
