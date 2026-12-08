@@ -11,16 +11,9 @@
     "英國將向烏克蘭提供更多風暴暗影導彈": 1796702537,
     "https://www.bbc.com/zhongwen/articles/c35y18nqly8zo/trad?at_medium=RSS&at_campaign=rss": 1796702537,
     "美防長放話政府關門就停援烏克蘭撤歐洲數千美軍川普": 1796711362,
-    "https://news.cnyes.com/news/id/6683835": 1796711362
+    "https://news.cnyes.com/news/id/6683835": 1796711362,
+    "日本擬打造大型潛艦搭載垂直發射長程飛彈": 1796720658,
+    "https://www.cna.com.tw/news/aopl/202612080173.aspx": 1796720658
   },
-  "sent_shocks": {
-    "^SOX": {
-      "ts": 1796676958,
-      "pct": -3.98
-    },
-    "TSM": {
-      "ts": 1796676958,
-      "pct": -4.89
-    }
-  }
+  "sent_shocks": {}
 }
