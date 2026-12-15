@@ -1,9 +1,12 @@
 {
   "sent_news": {
-    "川習會前哈佛研究揭中國疑秘建雷射設施加速核武擴張": 1797221774,
-    "https://www.cna.com.tw/news/aopl/202612140040.aspx": 1797221774,
     "土耳其同意處置俄製s400飛彈川普為售f": 1797302664,
     "https://www.cna.com.tw/news/aopl/202612150039.aspx": 1797302664
   },
-  "sent_shocks": {}
+  "sent_shocks": {
+    "^TWII": {
+      "ts": 1797309412,
+      "pct": -2.64
+    }
+  }
 }
