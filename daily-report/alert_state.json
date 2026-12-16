@@ -1,12 +1,16 @@
 {
   "sent_news": {
     "土耳其同意處置俄製s400飛彈川普為售f": 1797302664,
-    "https://www.cna.com.tw/news/aopl/202612150039.aspx": 1797302664
+    "https://www.cna.com.tw/news/aopl/202612150039.aspx": 1797302664,
+    "台積電創對等關稅股災來新低價台股台幣還在探底比1": 1797387623,
+    "https://news.cnyes.com/news/id/6694904": 1797387623,
+    "稱土耳其已移除俄製飛彈川普讚合格將迅速交付f": 1797387623,
+    "https://news.google.com/rss/articles/CBMiZkFVX3lxTFBTQU04TW03dUVQM0c0ZHJCSlNzZm1TNGRtc3hoa1k3SkxmR3ZNcjN5SFp2WGFkY1JTV3JPSkNuNjFSei1WQUNGODRlV0g1YTJNcVd1Z1JMVE9XMmlGY1UydFNPRG95QdIBa0FVX3lxTE8xMVZseXhRLTJCcTg2aEctRHROOE4yVU01QXlzM3U1SmVzVDdYNGtPMmRiQTVuWFNvUUFjb1k2SUtLZW9CZGt5SkJFRTY4UG5CZTg2eE9GMV9JRUdVYUROYUJET3B2THgtdC1n?oc=5": 1797387623
   },
   "sent_shocks": {
     "^TWII": {
-      "ts": 1797309412,
-      "pct": -2.64
+      "ts": 1797387623,
+      "pct": -5.16
     }
   }
 }
