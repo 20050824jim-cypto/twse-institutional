@@ -1,9 +1,5 @@
 {
   "sent_news": {
-    "川普發文gulfoilexportshitpre": 1797831176,
-    "https://www.trumpstruth.org/statuses/44028": 1797831176,
-    "烏前線城市札波羅熱開戰以來首豎耶誕樹架網防無人機": 1797834687,
-    "https://www.cna.com.tw/news/aopl/202612210100.aspx": 1797834687,
     "全球供應短缺澳洲加速生產長程飛彈擬供美日": 1797846974,
     "https://www.cna.com.tw/news/aopl/202612210195.aspx": 1797846974,
     "法國外長親入加薩運送援助物資創開戰以來外長首例": 1797861545,
@@ -17,7 +13,9 @@
     "北韓勞動黨年終會議平壤落幕金正恩矢言強化核武力量": 1797911325,
     "https://www.cna.com.tw/news/aopl/202612220047.aspx": 1797911325,
     "美眾院壓倒性通過縮水版晶片禁令更狠的還在後頭": 1797914988,
-    "https://news.cnyes.com/news/id/6701088": 1797914988
+    "https://news.cnyes.com/news/id/6701088": 1797914988,
+    "美國會通過兩大晶片禁令中國怒批瘋狂設限揚言報復": 1797926615,
+    "https://news.cnyes.com/news/id/6701524": 1797926615
   },
   "sent_shocks": {
     "^TWII": {
