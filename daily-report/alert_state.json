@@ -1,9 +1,5 @@
 {
   "sent_news": {
-    "川普發文tariffsarebringingco": 1797803182,
-    "https://www.trumpstruth.org/statuses/44013": 1797803182,
-    "烏克蘭再次襲擊克里米亞大橋無人機飛彈數量合計超過": 1797816091,
-    "https://news.cnyes.com/news/id/6699756": 1797816091,
     "川普發文gulfoilexportshitpre": 1797831176,
     "https://www.trumpstruth.org/statuses/44028": 1797831176,
     "烏前線城市札波羅熱開戰以來首豎耶誕樹架網防無人機": 1797834687,
@@ -19,5 +15,10 @@
     "能源盤後荷姆茲再傳船隻遇襲原油漲震盪收高布油守住": 1797889145,
     "https://news.cnyes.com/news/id/6700979": 1797889145
   },
-  "sent_shocks": {}
+  "sent_shocks": {
+    "^TWII": {
+      "ts": 1797903754,
+      "pct": 2.52
+    }
+  }
 }
