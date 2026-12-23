@@ -1,9 +1,5 @@
 {
   "sent_news": {
-    "川普發文thenewyorktimeswrote": 1797961385,
-    "https://www.trumpstruth.org/statuses/44039": 1797961385,
-    "烏克蘭fp": 1797968920,
-    "https://www.cna.com.tw/news/aopl/202612230004.aspx": 1797968920,
     "能源盤後沙國能源設施傳遇襲荷姆茲海峽油輪起火國際": 1797980845,
     "https://news.cnyes.com/news/id/6701620": 1797980845,
     "澤倫斯基烏克蘭國產彈道飛彈首次成功打擊俄軍事目標": 1797997740,
@@ -13,7 +9,9 @@
     "美升級晶片管制傳中國正考慮全面禁運稀土進行反制": 1798022864,
     "https://news.cnyes.com/news/id/6702865": 1798022864,
     "俄軍耶誕停火前猛轟烏克蘭射近30枚彈道飛彈致逾3": 1798022864,
-    "https://www.cna.com.tw/news/aopl/202612230250.aspx": 1798022864
+    "https://www.cna.com.tw/news/aopl/202612230250.aspx": 1798022864,
+    "晶片禁令明明利多美光股價為何還跌巴隆中國手上還有": 1798061824,
+    "https://news.cnyes.com/news/id/6703212": 1798061824
   },
   "sent_shocks": {
     "^SOX": {
