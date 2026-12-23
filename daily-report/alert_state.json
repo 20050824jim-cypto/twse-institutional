@@ -1,7 +1,5 @@
 {
   "sent_news": {
-    "美國會通過兩大晶片禁令中國怒批瘋狂設限揚言報復": 1797926615,
-    "https://news.cnyes.com/news/id/6701524": 1797926615,
     "統一超首開火鍋店中店試水溫內用體驗策略拚生鮮買氣": 1797939734,
     "https://www.cna.com.tw/news/afe/202612220247.aspx": 1797939734,
     "川普發文thenewyorktimeswrote": 1797961385,
@@ -13,13 +11,13 @@
     "澤倫斯基烏克蘭國產彈道飛彈首次成功打擊俄軍事目標": 1797997740,
     "https://news.cnyes.com/news/id/6702164": 1797997740,
     "牽動輝達台積電命運川普一句再看看恐讓ai晶片禁令": 1798009101,
-    "https://news.google.com/rss/articles/CBMilAJBVV95cUxPRWRKN29yMGtJVG9QMHdQNTJrQmFzV2plUlNaUGJUVWVRUG0ySVNqYkdMOGdMelhvM2t5cGg5aE0zUEVuMlNLaEMwYnNhM0U0eHcwTElkMkRXejNTVzhsWEg2TjlUWHUyd2FjTF95aGRpMGVMMHJ4c2hoa3RQMlY0Uk84OFp0NUNLcEI4N0dlakhsTWpCLTZHa3JuYXZuWE1HalFoWURJSXJqTWxqS1gxTzJZVXd1NXpGM3dRNjZOUjFzRmxxOEg1aUFWc0lQdzdKN2xNOXFMQ3JTWGtBQXhCMzJBSWx5LUhBVVBLMHFqTW9oRkNuT2VNZ2xaUkRNNHVJLVRJWE9tMEZqNWwzdnptdXJSRkI?oc=5": 1798009101
+    "https://news.google.com/rss/articles/CBMilAJBVV95cUxPRWRKN29yMGtJVG9QMHdQNTJrQmFzV2plUlNaUGJUVWVRUG0ySVNqYkdMOGdMelhvM2t5cGg5aE0zUEVuMlNLaEMwYnNhM0U0eHcwTElkMkRXejNTVzhsWEg2TjlUWHUyd2FjTF95aGRpMGVMMHJ4c2hoa3RQMlY0Uk84OFp0NUNLcEI4N0dlakhsTWpCLTZHa3JuYXZuWE1HalFoWURJSXJqTWxqS1gxTzJZVXd1NXpGM3dRNjZOUjFzRmxxOEg1aUFWc0lQdzdKN2xNOXFMQ3JTWGtBQXhCMzJBSWx5LUhBVVBLMHFqTW9oRkNuT2VNZ2xaUkRNNHVJLVRJWE9tMEZqNWwzdnptdXJSRkI?oc=5": 1798009101,
+    "美升級晶片管制傳中國正考慮全面禁運稀土進行反制": 1798022864,
+    "https://news.cnyes.com/news/id/6702865": 1798022864,
+    "俄軍耶誕停火前猛轟烏克蘭射近30枚彈道飛彈致逾3": 1798022864,
+    "https://www.cna.com.tw/news/aopl/202612230250.aspx": 1798022864
   },
   "sent_shocks": {
-    "^SOX": {
-      "ts": 1797977774,
-      "pct": -4.57
-    },
     "^TWII": {
       "ts": 1797994112,
       "pct": -5.34
