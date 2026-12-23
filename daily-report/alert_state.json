@@ -1,7 +1,5 @@
 {
   "sent_news": {
-    "統一超首開火鍋店中店試水溫內用體驗策略拚生鮮買氣": 1797939734,
-    "https://www.cna.com.tw/news/afe/202612220247.aspx": 1797939734,
     "川普發文thenewyorktimeswrote": 1797961385,
     "https://www.trumpstruth.org/statuses/44039": 1797961385,
     "烏克蘭fp": 1797968920,
@@ -18,9 +16,9 @@
     "https://www.cna.com.tw/news/aopl/202612230250.aspx": 1798022864
   },
   "sent_shocks": {
-    "^TWII": {
-      "ts": 1797994112,
-      "pct": -5.34
+    "^SOX": {
+      "ts": 1798037443,
+      "pct": -4.38
     }
   }
 }
