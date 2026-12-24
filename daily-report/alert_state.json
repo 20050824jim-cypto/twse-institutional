@@ -1,7 +1,5 @@
 {
   "sent_news": {
-    "澤倫斯基烏克蘭國產彈道飛彈首次成功打擊俄軍事目標": 1797997740,
-    "https://news.cnyes.com/news/id/6702164": 1797997740,
     "牽動輝達台積電命運川普一句再看看恐讓ai晶片禁令": 1798009101,
     "https://news.google.com/rss/articles/CBMilAJBVV95cUxPRWRKN29yMGtJVG9QMHdQNTJrQmFzV2plUlNaUGJUVWVRUG0ySVNqYkdMOGdMelhvM2t5cGg5aE0zUEVuMlNLaEMwYnNhM0U0eHcwTElkMkRXejNTVzhsWEg2TjlUWHUyd2FjTF95aGRpMGVMMHJ4c2hoa3RQMlY0Uk84OFp0NUNLcEI4N0dlakhsTWpCLTZHa3JuYXZuWE1HalFoWURJSXJqTWxqS1gxTzJZVXd1NXpGM3dRNjZOUjFzRmxxOEg1aUFWc0lQdzdKN2xNOXFMQ3JTWGtBQXhCMzJBSWx5LUhBVVBLMHFqTW9oRkNuT2VNZ2xaUkRNNHVJLVRJWE9tMEZqNWwzdnptdXJSRkI?oc=5": 1798009101,
     "美升級晶片管制傳中國正考慮全面禁運稀土進行反制": 1798022864,
@@ -17,16 +15,9 @@
     "聖誕停火前夕烏發動大規模無人機攻勢俄大舉空襲報復": 1798077522,
     "https://news.google.com/rss/articles/CBMiqANBVV95cUxPR2FDWUVWRDRGczdRQWF6MVRscHNlc3VCLXJhdDZTb2tEbUxIdkpyVDdwVDBCLVF3SXVEbGNBMENoZnpsU2tVYWR1czJ4N2hzS3Qxb19WYWxlRzNDdElUdTBZbXhLa3hld21vMzZyeE1YZWF1eVczOVp5ek1BZGlPOXFQYVpjRDM2YU55Z3VUXzQ2d0NBU3Y2d3JSRXhPY19UdEh6QUFwSHBUNndncVl3TmNpNVV2T0N3cUdqWGhYYU5ndzExR3gyRktJTjlPVUVxWHZBZjV3Q3MtbHhwcER0S0t6Z0dCNi13Y2k2bnEzNzVSWnpZSXMtY1NhS1FCbmgyVU5tNXl1X05BWHdaZk9lckR6MFJvREVlOFphRmI3Y0wteE8wRjBCTWh5Q2M4VFU5dmhuY0FfR3FjY0I4VU9yS3NxZFBXN2IxMjljX3F0Z2xFSldISFpVWlVtMEdpY2k1aUVzalZRMjhMbmh6ZUpnRkhWUmQ4Nlp1MkY0SjZFeVRyZ1ZiSVJJc3M5U3oycldvYzBPTkZXY1BTOVlZRnJkZV9YWGhhREtt?oc=5": 1798077522,
     "耶誕休戰前俄羅斯空襲烏克蘭教宗致電澤倫斯基聲援": 1798077522,
-    "https://www.cna.com.tw/news/aopl/202612240019.aspx": 1798077522
+    "https://www.cna.com.tw/news/aopl/202612240019.aspx": 1798077522,
+    "俄羅斯猛烈空襲後俄烏48小時耶誕停火正式生效": 1798087928,
+    "https://www.cna.com.tw/news/aopl/202612240083.aspx": 1798087928
   },
-  "sent_shocks": {
-    "^SOX": {
-      "ts": 1798037443,
-      "pct": -4.38
-    },
-    "TSM": {
-      "ts": 1798040796,
-      "pct": -4.16
-    }
-  }
+  "sent_shocks": {}
 }
