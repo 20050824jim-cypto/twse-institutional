@@ -1,13 +1,14 @@
 {
   "sent_news": {
-    "極度失望還是充滿期待美國民眾如何看待轟炸古巴": 1798629041,
-    "https://www.bbc.com/zhongwen/articles/ck4ggpy2zp71o/trad?at_medium=RSS&at_campaign=rss": 1798629041,
-    "特朗普下令空襲古巴古巴民眾如何看待美國的軍事行動": 1798629041,
-    "https://www.bbc.com/zhongwen/articles/cw077z4n8kgvo/trad?at_medium=RSS&at_campaign=rss": 1798629041,
-    "美國突襲委內瑞拉經驗為何難以沿用到古巴": 1798629041,
-    "https://www.bbc.com/zhongwen/articles/cqx22g63dpl4o/trad?at_medium=RSS&at_campaign=rss": 1798629041,
     "美國領導層如何解釋對古巴的空襲": 1798701012,
-    "https://www.bbc.com/zhongwen/articles/ckreeq9wlpe4o/trad?at_medium=RSS&at_campaign=rss": 1798701012
+    "https://www.bbc.com/zhongwen/articles/ckreeq9wlpe4o/trad?at_medium=RSS&at_campaign=rss": 1798701012,
+    "川普突襲課銅關稅元旦起精煉銅徵152028年翻倍": 1798731563,
+    "https://news.cnyes.com/news/id/6710690": 1798731563
   },
-  "sent_shocks": {}
+  "sent_shocks": {
+    "CL=F": {
+      "ts": 1798731563,
+      "pct": 6.43
+    }
+  }
 }
